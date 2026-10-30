@@ -24,7 +24,7 @@ async function runService({ name, port, sqlFiles = [], setup }) {
 
   const app = express();
   app.use(express.json({ limit: '1mb' }));
-  app.use((req, res, next) => { req.id = req.headers['x-request-id'] || randomUUID(); next(); });
+  app.use((req, res, next) => { req.id = req.headers['x-request-id'] || randomUUID(); res.setHeader('x-request-id', req.id); next(); });
   app.get('/health', async (req, res) => {
     const checks = {};
     try { await db.query('SELECT 1'); checks.db = 'up'; } catch { checks.db = 'down'; }

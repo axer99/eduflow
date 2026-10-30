@@ -8,6 +8,7 @@ Failed messages: 3 attempts, then dead-lettered to `edu.dlx` -> queue `edu.dead`
 | Routing key | Producer | Consumers | `data` |
 |---|---|---|---|
 | user.created | auth | notification | userId, email, fullName, role |
+| subject.created | course | resource, attendance | subjectId, teacherId, name |
 | roster.updated | course | resource, attendance, submission, notification, risk | subjectId, groupId, studentIds[] (full snapshot of that pair; empty array = unlinked) |
 | resource.published | resource | notification, submission, risk | resourceId, subjectId, teacherId, kind (`course`/`tp`), title, deadline |
 | deadline.reminder | resource (cron) | notification | resourceId, subjectId, title, deadline |

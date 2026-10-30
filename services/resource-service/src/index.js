@@ -10,7 +10,20 @@ async function setup({ app, db, broker, jwtSecret, log }) {
   storage.ensureBucket().catch((e) => log.error({ err: e.message }, 'bucket setup failed'));
   const auth = authenticate(jwtSecret);
 
-  await broker.consume({ queue: 'resource-service.events', bindings: ['roster.updated'], db, handler: applyRoster });
+  await broker.consume({
+    queue: 'resource-service.events',
+    bindings: ['roster.updated', 'subject.created'],
+    db,
+    handler: async (env, c) => {
+      if (env.type === 'roster.updated') return applyRoster(env, c);
+      if (env.type === 'subject.created') {
+        const d = env.data;
+        await c.query(`INSERT INTO subjects (id, teacher_id, name) VALUES ($1,$2,$3)
+                       ON CONFLICT (id) DO UPDATE SET teacher_id = EXCLUDED.teacher_id, name = EXCLUDED.name`,
+          [d.subjectId, d.teacherId, d.name]);
+      }
+    },
+  });
 
   // 1) ask for a presigned upload URL (the browser then PUTs the file straight to MinIO)
   app.post('/api/resources/upload-url', auth, requireRole('teacher'), async (req, res) => {
@@ -27,6 +40,12 @@ async function setup({ app, db, broker, jwtSecret, log }) {
     }).parse(req.body);
     if (!b.fileKey.startsWith(`resources/${req.user.sub}/`)) throw new HttpError(403, 'foreign_file_key');
     if (b.kind === 'tp' && !b.deadline) throw new HttpError(422, 'deadline_required_for_tp');
+
+    // Ownership check: teacher must own the subject
+    const subj = (await db.query('SELECT teacher_id FROM subjects WHERE id = $1', [b.subjectId])).rows[0];
+    if (!subj) throw new HttpError(404, 'subject_not_found');
+    if (subj.teacher_id !== req.user.sub) throw new HttpError(403, 'not_subject_owner');
+
     await storage.stat(b.fileKey);
     const r = await db.tx(async (c) => {
       const { rows } = await c.query(
@@ -40,11 +59,18 @@ async function setup({ app, db, broker, jwtSecret, log }) {
   });
   app.get('/api/resources', auth, async (req, res) => {
     const { role, sub } = req.user; const subjectId = req.query.subjectId || null;
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+    const page = Math.max(Number(req.query.page) || 1, 1);
+    const offset = Math.max(Number(req.query.offset) || (page - 1) * limit, 0);
+
     const q = role === 'student'
-      ? ['SELECT r.* FROM resources r WHERE r.subject_id IN (SELECT subject_id FROM rosters WHERE student_id = $1) AND ($2::uuid IS NULL OR r.subject_id = $2) ORDER BY r.created_at DESC', [sub, subjectId]]
-      : role === 'teacher' ? ['SELECT * FROM resources WHERE teacher_id = $1 AND ($2::uuid IS NULL OR subject_id = $2) ORDER BY created_at DESC', [sub, subjectId]]
-        : ['SELECT * FROM resources WHERE ($1::uuid IS NULL OR subject_id = $1) ORDER BY created_at DESC', [subjectId]];
-    res.json((await db.query(...q)).rows);
+      ? ['SELECT r.* FROM resources r WHERE r.subject_id IN (SELECT subject_id FROM rosters WHERE student_id = $1) AND ($2::uuid IS NULL OR r.subject_id = $2) ORDER BY r.created_at DESC LIMIT $3 OFFSET $4', [sub, subjectId, limit, offset]]
+      : role === 'teacher' ? ['SELECT * FROM resources WHERE teacher_id = $1 AND ($2::uuid IS NULL OR subject_id = $2) ORDER BY created_at DESC LIMIT $3 OFFSET $4', [sub, subjectId, limit, offset]]
+        : ['SELECT * FROM resources WHERE ($1::uuid IS NULL OR subject_id = $1) ORDER BY created_at DESC LIMIT $2 OFFSET $3', [subjectId, limit, offset]];
+    const { rows } = await db.query(...q);
+    res.setHeader('X-Page', page);
+    res.setHeader('X-Limit', limit);
+    res.json(rows);
   });
   app.get('/api/resources/:id/download', auth, async (req, res) => {
     const { rows } = await db.query('SELECT * FROM resources WHERE id = $1', [req.params.id]);

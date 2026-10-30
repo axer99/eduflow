@@ -1,0 +1,71 @@
+openapi: 3.0.3
+info:
+  title: EduFlow Grade Service API
+  version: 1.0.0
+  description: Grading management on 0-20 scale with GPA calculation
+servers:
+  - url: http://localhost:8080/api/grades
+paths:
+  /{submissionId}:
+    put:
+      summary: Grade a TP submission (teacher owner of TP)
+      operationId: setGrade
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: submissionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [value]
+              properties:
+                value: { type: number, minimum: 0, maximum: 20 }
+                comment: { type: string, maxLength: 2000 }
+      responses:
+        '200':
+          description: Grade published and grade.published emitted
+        '403':
+          description: Not the owner of this TP
+        '404':
+          description: Submission not found
+  /me:
+    get:
+      summary: Get student grades and average
+      operationId: getMyGrades
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Grades array and cumulative average
+  /:
+    get:
+      summary: Get grades for a resource (teacher or admin)
+      operationId: getResourceGrades
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: resourceId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50 }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+      responses:
+        '200':
+          description: List of grades
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

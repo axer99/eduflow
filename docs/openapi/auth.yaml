@@ -1,0 +1,102 @@
+openapi: 3.0.3
+info:
+  title: EduFlow Auth Service API
+  version: 1.0.0
+  description: Authentication and user management service
+servers:
+  - url: http://localhost:8080/api/auth
+paths:
+  /login:
+    post:
+      summary: User login
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Successful login
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+                  user:
+                    type: object
+                    properties:
+                      id: { type: string, format: uuid }
+                      email: { type: string }
+                      fullName: { type: string }
+                      role: { type: string, enum: [student, teacher, admin] }
+        '401':
+          description: Invalid credentials
+  /me:
+    get:
+      summary: Current user info
+      operationId: getMe
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: User details
+        '401':
+          description: Unauthorized
+  /users:
+    post:
+      summary: Create user (admin only)
+      operationId: createUser
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, fullName, role]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8 }
+                fullName: { type: string }
+                role: { type: string, enum: [student, teacher, admin] }
+      responses:
+        '201':
+          description: User created
+        '409':
+          description: Email already in use
+    get:
+      summary: List users (admin and teacher)
+      operationId: listUsers
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: role
+          in: query
+          schema: { type: string, enum: [student, teacher, admin] }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50 }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+      responses:
+        '200':
+          description: List of users
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

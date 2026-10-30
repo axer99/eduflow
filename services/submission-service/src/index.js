@@ -66,11 +66,16 @@ async function setup({ app, db, broker, jwtSecret, log }) {
   });
 
   app.get('/api/submissions/mine', auth, requireRole('student'), async (req, res) => {
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+    const page = Math.max(Number(req.query.page) || 1, 1);
+    const offset = Math.max(Number(req.query.offset) || (page - 1) * limit, 0);
     const { rows } = await db.query(
       `SELECT s.id, s.resource_id, s.status, l.title, v.version, v.submitted_at
        FROM submissions s LEFT JOIN resources_local l ON l.resource_id = s.resource_id
        JOIN LATERAL (SELECT * FROM submission_versions WHERE submission_id = s.id ORDER BY version DESC LIMIT 1) v ON true
-       WHERE s.student_id = $1 ORDER BY v.submitted_at DESC`, [req.user.sub]);
+       WHERE s.student_id = $1 ORDER BY v.submitted_at DESC LIMIT $2 OFFSET $3`, [req.user.sub, limit, offset]);
+    res.setHeader('X-Page', page);
+    res.setHeader('X-Limit', limit);
     res.json(rows);
   });
 

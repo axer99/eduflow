@@ -1,0 +1,149 @@
+openapi: 3.0.3
+info:
+  title: EduFlow Course Service API
+  version: 1.0.0
+  description: Subjects and student groups management service
+servers:
+  - url: http://localhost:8080/api
+paths:
+  /subjects:
+    post:
+      summary: Create subject (admin or teacher)
+      operationId: createSubject
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 2 }
+                teacherId: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Subject created and subject.created event emitted
+    get:
+      summary: List subjects (role-filtered)
+      operationId: listSubjects
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50 }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+      responses:
+        '200':
+          description: List of subjects
+  /subjects/{id}/groups:
+    post:
+      summary: Link group to subject (admin)
+      operationId: linkGroupToSubject
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [groupId]
+              properties:
+                groupId: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Group linked and roster.updated event emitted
+  /groups:
+    post:
+      summary: Create group (admin)
+      operationId: createGroup
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 2 }
+      responses:
+        '201':
+          description: Group created
+        '409':
+          description: Group name already exists
+    get:
+      summary: List groups (admin and teacher)
+      operationId: listGroups
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50 }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+      responses:
+        '200':
+          description: List of groups
+  /groups/{id}/members:
+    post:
+      summary: Add members to group (admin)
+      operationId: addGroupMembers
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [studentIds]
+              properties:
+                studentIds:
+                  type: array
+                  items: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Members added and roster.updated emitted
+  /groups/{id}/members/{studentId}:
+    delete:
+      summary: Remove member from group (admin)
+      operationId: removeGroupMember
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: studentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Member removed and roster.updated emitted
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

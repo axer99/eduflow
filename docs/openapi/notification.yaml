@@ -1,0 +1,44 @@
+openapi: 3.0.3
+info:
+  title: EduFlow Notification Service API
+  version: 1.0.0
+  description: In-app, real-time (Socket.IO) and email notifications
+servers:
+  - url: http://localhost:8080/api/notifications
+paths:
+  /:
+    get:
+      summary: Get notifications for current user
+      operationId: getNotifications
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50 }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+      responses:
+        '200':
+          description: List of notifications
+  /{id}/read:
+    post:
+      summary: Mark notification as read
+      operationId: markNotificationRead
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Marked as read
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

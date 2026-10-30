@@ -43,7 +43,15 @@ async function setup({ app, db, jwtSecret, log }) {
   });
   app.get('/api/auth/users', auth, requireRole('admin', 'teacher'), async (req, res) => {
     const role = req.query.role;
-    const { rows } = await db.query('SELECT id, email, full_name, role FROM users WHERE ($1::text IS NULL OR role = $1) ORDER BY full_name', [role || null]);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+    const page = Math.max(Number(req.query.page) || 1, 1);
+    const offset = Math.max(Number(req.query.offset) || (page - 1) * limit, 0);
+    const { rows } = await db.query(
+      'SELECT id, email, full_name, role FROM users WHERE ($1::text IS NULL OR role = $1) ORDER BY full_name LIMIT $2 OFFSET $3',
+      [role || null, limit, offset]
+    );
+    res.setHeader('X-Page', page);
+    res.setHeader('X-Limit', limit);
     res.json(rows);
   });
 }

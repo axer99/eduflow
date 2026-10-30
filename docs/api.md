@@ -1,9 +1,14 @@
 # HTTP API (all calls go through the gateway, `http://localhost:8080`)
 
-Auth: `Authorization: Bearer <jwt>` (HS256, 2 h). Only `POST /api/auth/login` is public. `GET /health`, `GET /health/all` need no token.
+Auth: `Authorization: Bearer <jwt>` (HS256, 2 h). Only `POST /api/auth/login` is public. `GET /health`, `GET /health/all`, `GET /docs` need no token.
+Headers: All requests accept and return `x-request-id` for distributed tracing. List endpoints support pagination via `?limit=50&page=1` and return pagination metadata in `X-Page`, `X-Limit` headers.
+Errors: Consistent error response shape: `{ "error": "<error_code>", "details": [...] }`.
+Documentation: Interactive Swagger UI available at `/docs` (OpenAPI 3.0 specifications in `docs/openapi/*.yaml`).
 
 | Method | Path | Role | Notes |
 |---|---|---|---|
+| GET | /docs | public | Swagger UI interactive documentation |
+| GET | /docs/openapi.yaml | public | OpenAPI 3.0 specification |
 | POST | /api/auth/login | public | -> `{ token, user }` |
 | GET | /api/auth/me | any | |
 | POST / GET | /api/auth/users | admin (GET: admin, teacher) | create user / list (`?role=student`) |

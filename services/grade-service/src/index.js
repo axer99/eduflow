@@ -35,7 +35,13 @@ async function setup({ app, db, broker, jwtSecret }) {
   });
   app.get('/api/grades', auth, requireRole('teacher', 'admin'), async (req, res) => {
     const { resourceId } = z.object({ resourceId: z.string().uuid() }).parse(req.query);
-    res.json((await db.query('SELECT * FROM grades WHERE resource_id = $1 ORDER BY published_at DESC', [resourceId])).rows);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+    const page = Math.max(Number(req.query.page) || 1, 1);
+    const offset = Math.max(Number(req.query.offset) || (page - 1) * limit, 0);
+    const { rows } = await db.query('SELECT * FROM grades WHERE resource_id = $1 ORDER BY published_at DESC LIMIT $2 OFFSET $3', [resourceId, limit, offset]);
+    res.setHeader('X-Page', page);
+    res.setHeader('X-Limit', limit);
+    res.json(rows);
   });
 }
 if (require.main === module) runService({ name: 'grade-service', port: Number(opt('PORT', 3006)), sqlFiles: [path.join(__dirname, '..', 'sql', 'init.sql')], setup });

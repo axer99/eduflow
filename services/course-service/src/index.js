@@ -19,16 +19,27 @@ async function setup({ app, db, jwtSecret }) {
     const b = z.object({ name: z.string().min(2), teacherId: z.string().uuid().optional() }).parse(req.body);
     const teacherId = req.user.role === 'teacher' ? req.user.sub : b.teacherId;
     if (!teacherId) throw new HttpError(422, 'teacherId_required');
-    const { rows } = await db.query('INSERT INTO subjects (name, teacher_id) VALUES ($1,$2) RETURNING *', [b.name, teacherId]);
-    res.status(201).json(rows[0]);
+    const row = await db.tx(async (c) => {
+      const { rows } = await c.query('INSERT INTO subjects (name, teacher_id) VALUES ($1,$2) RETURNING *', [b.name, teacherId]);
+      const s = rows[0];
+      await addEvent(c, 'subject.created', { subjectId: s.id, teacherId: s.teacher_id, name: s.name });
+      return s;
+    });
+    res.status(201).json(row);
   });
   app.get('/api/subjects', auth, async (req, res) => {
     const { role, sub } = req.user;
-    const q = role === 'teacher' ? ['SELECT * FROM subjects WHERE teacher_id = $1 ORDER BY name', [sub]]
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+    const page = Math.max(Number(req.query.page) || 1, 1);
+    const offset = Math.max(Number(req.query.offset) || (page - 1) * limit, 0);
+    const q = role === 'teacher' ? ['SELECT * FROM subjects WHERE teacher_id = $1 ORDER BY name LIMIT $2 OFFSET $3', [sub, limit, offset]]
       : role === 'student' ? [`SELECT DISTINCT s.* FROM subjects s JOIN subject_groups sg ON sg.subject_id = s.id
-                               JOIN group_members gm ON gm.group_id = sg.group_id WHERE gm.student_id = $1 ORDER BY s.name`, [sub]]
-        : ['SELECT * FROM subjects ORDER BY name', []];
-    res.json((await db.query(...q)).rows);
+                               JOIN group_members gm ON gm.group_id = sg.group_id WHERE gm.student_id = $1 ORDER BY s.name LIMIT $2 OFFSET $3`, [sub, limit, offset]]
+        : ['SELECT * FROM subjects ORDER BY name LIMIT $1 OFFSET $2', [limit, offset]];
+    const { rows } = await db.query(...q);
+    res.setHeader('X-Page', page);
+    res.setHeader('X-Limit', limit);
+    res.json(rows);
   });
   app.post('/api/subjects/:id/groups', auth, requireRole('admin'), async (req, res) => {
     const { groupId } = z.object({ groupId: z.string().uuid() }).parse(req.body);
@@ -43,8 +54,15 @@ async function setup({ app, db, jwtSecret }) {
     try { res.status(201).json((await db.query('INSERT INTO student_groups (name) VALUES ($1) RETURNING *', [name])).rows[0]); }
     catch (e) { if (e.code === '23505') throw new HttpError(409, 'group_exists'); throw e; }
   });
-  app.get('/api/groups', auth, requireRole('admin', 'teacher'), async (req, res) =>
-    res.json((await db.query('SELECT * FROM student_groups ORDER BY name')).rows));
+  app.get('/api/groups', auth, requireRole('admin', 'teacher'), async (req, res) => {
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+    const page = Math.max(Number(req.query.page) || 1, 1);
+    const offset = Math.max(Number(req.query.offset) || (page - 1) * limit, 0);
+    const { rows } = await db.query('SELECT * FROM student_groups ORDER BY name LIMIT $1 OFFSET $2', [limit, offset]);
+    res.setHeader('X-Page', page);
+    res.setHeader('X-Limit', limit);
+    res.json(rows);
+  });
   app.post('/api/groups/:id/members', auth, requireRole('admin'), async (req, res) => {
     const { studentIds } = z.object({ studentIds: z.array(z.string().uuid()).min(1) }).parse(req.body);
     await db.tx(async (c) => {

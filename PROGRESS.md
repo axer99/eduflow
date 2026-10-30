@@ -12,7 +12,15 @@ Order of execution: 0 -> 1 -> 2 -> 4 -> 3 -> 5 -> 6. A fresh conversation resume
     5. Test MinIO upload, submission, grading, and notification flow end-to-end.
     6. Verify frontend build/serve at http://localhost:5173.
     7. Document fixes and results in walkthrough artifact, commit "phase 0: boots end to end".
-- [ ] Phase 1: backend hardening and integration tests
+- [x] Phase 1: backend hardening and integration tests
+  - Plan:
+    1. Emit `subject.created` from course-service; store local subjects & enforce teacher ownership in resource & attendance services.
+    2. Document `subject.created` in docs/events.md and update docs/api.md.
+    3. Add x-request-id propagation and consistent {error, details?} response shape.
+    4. Implement pagination on list endpoints (?limit=&page=).
+    5. Write OpenAPI specs in docs/openapi/*.yaml and serve Swagger UI at gateway /docs.
+    6. Write automated integration tests covering login, roster, QR (200/410/409/403), late/on-time, versions, outbox SENT, idempotence.
+    7. Wire into `make test`, verify green, create walkthrough artifact, commit "phase 1 done".
 - [ ] Phase 2: resilience, with real fault-injection results
 - [ ] Phase 4: risk service hardening
 - [ ] Phase 3: frontend with Impeccable (needs `make design-install` done once by a human)
@@ -35,6 +43,16 @@ Order of execution: 0 -> 1 -> 2 -> 4 -> 3 -> 5 -> 6. A fresh conversation resume
   - `make smoke` passed completely (admin login, user/group/subject creation, roster propagation, QR session, double scan prevention).
   - Full MinIO file flow verified (`scripts/test-file-flow.sh`): teacher upload -> MinIO PUT -> confirm -> student download -> student submission -> teacher grading -> notifications.
   - Frontend verified serving at http://localhost:5173 with reverse proxy to gateway.
+  - Walkthrough artifact produced.
+- 2026-10-30: Phase 1 completed.
+  - `subject.created` event implemented in course-service; local `subjects` read-model tables added to resource-service & attendance-service.
+  - Teacher ownership enforced on resource publication and attendance session creation (HTTP 403 on non-owner).
+  - Distributed tracing `x-request-id` header generated, propagated downstream, and echoed on responses.
+  - Standardized error response shape `{ error, details? }` via `@eduflow/common` errors.js.
+  - Pagination query parameters (`limit`, `page`, `offset`) and `X-Page`, `X-Limit` headers added across list endpoints.
+  - OpenAPI 3.0 specs written in `docs/openapi/*.yaml` and interactive Swagger UI mounted at `/docs`.
+  - Comprehensive integration test suite written (`tests/integration/phase1.test.js`) covering login, roster propagation, QR states (200/410/409/403), late vs on-time, versioning, grading, outbox SENT status, and idempotent consumer.
+  - All 8 integration test scenarios, unit tests (`make test`), and `make smoke` passed 100% green.
   - Walkthrough artifact produced.
 
 

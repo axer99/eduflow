@@ -12,9 +12,10 @@ ps:
 	docker compose ps
 smoke:     ## end-to-end smoke test through the gateway
 	bash scripts/smoke.sh
-test:      ## unit tests (no Docker needed)
+test:      ## unit and integration tests
 	cd shared/node-common && npm install --silent && npm test
 	cd risk-service && python3 -m pytest -q tests
+	@curl -fsS http://localhost:8080/health >/dev/null 2>&1 && NODE_PATH=shared/node-common/node_modules node --test tests/integration/*.test.js || echo "(stack not running: integration tests skipped)"
 fault:     ## guided fault-injection scenarios (FT3, FT5, FT7, FT8)
 	bash scripts/fault-tests.sh
 design-install: ## install the Impeccable design skill for your coding tool (pick Google Antigravity, accept the hook)

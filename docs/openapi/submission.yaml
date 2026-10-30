@@ -1,0 +1,106 @@
+openapi: 3.0.3
+info:
+  title: EduFlow Submission Service API
+  version: 1.0.0
+  description: TP submission management with versioning and late detection
+servers:
+  - url: http://localhost:8080/api/submissions
+paths:
+  /upload-url:
+    post:
+      summary: Request presigned upload URL for student submission
+      operationId: getSubmissionUploadUrl
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resourceId, fileName, size]
+              properties:
+                resourceId: { type: string, format: uuid }
+                fileName: { type: string }
+                size: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: Presigned upload URL returned
+        '403':
+          description: Not enrolled
+        '404':
+          description: TP not found
+  /:
+    post:
+      summary: Confirm submission with versioning and late status
+      operationId: createSubmission
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resourceId, fileKey, fileName]
+              properties:
+                resourceId: { type: string, format: uuid }
+                fileKey: { type: string }
+                fileName: { type: string }
+      responses:
+        '201':
+          description: Submission confirmed with receipt and submission.created emitted
+        '403':
+          description: Deadline passed (if block late enabled) or not enrolled
+    get:
+      summary: List submissions for a TP (teacher or admin)
+      operationId: listSubmissionsForResource
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: resourceId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Object containing submitted list and missing student IDs
+  /mine:
+    get:
+      summary: List current student's submissions
+      operationId: getMySubmissions
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50 }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+      responses:
+        '200':
+          description: List of submissions
+  /{id}/download:
+    get:
+      summary: Get presigned download URL for submission version
+      operationId: getSubmissionDownloadUrl
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: version
+          in: query
+          schema: { type: integer }
+      responses:
+        '200':
+          description: Presigned download URL
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

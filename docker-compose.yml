@@ -224,6 +224,8 @@ services:
   api-gateway:
     build: ./api-gateway
     restart: unless-stopped
+    volumes:
+      - ./docs/openapi:/app/docs/openapi:ro
     environment:
       JWT_SECRET: ${JWT_SECRET}
       PORT: 8080

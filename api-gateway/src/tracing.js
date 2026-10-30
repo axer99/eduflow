@@ -5,7 +5,8 @@
 const { randomUUID } = require('crypto');
 
 function tracingMiddleware(req, res, next) {
-  const correlationId = req.headers['x-correlation-id'] || randomUUID();
+  const requestId = req.headers['x-request-id'] || req.headers['x-correlation-id'] || randomUUID();
+  const correlationId = req.headers['x-correlation-id'] || requestId;
   let traceparent = req.headers['traceparent'];
 
   if (!traceparent) {
@@ -14,13 +15,16 @@ function tracingMiddleware(req, res, next) {
     traceparent = `00-${traceId}-${parentId}-01`;
   }
 
+  req.id = requestId;
   req.correlationId = correlationId;
   req.traceparent = traceparent;
 
   // Propagate to downstream proxies
+  req.headers['x-request-id'] = requestId;
   req.headers['x-correlation-id'] = correlationId;
   req.headers['traceparent'] = traceparent;
 
+  res.setHeader('x-request-id', requestId);
   res.setHeader('x-correlation-id', correlationId);
   res.setHeader('traceparent', traceparent);
 

@@ -1,0 +1,109 @@
+openapi: 3.0.3
+info:
+  title: EduFlow Attendance Service API
+  version: 1.0.0
+  description: QR attendance session tracking service
+servers:
+  - url: http://localhost:8080/api/attendance
+paths:
+  /sessions:
+    post:
+      summary: Open an attendance session (teacher owner)
+      operationId: openSession
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subjectId]
+              properties:
+                subjectId: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Session opened
+        '403':
+          description: Forbidden - teacher does not own the subject
+        '404':
+          description: Subject not found
+        '409':
+          description: Session already open
+        '503':
+          description: Redis store unavailable
+  /sessions/{id}/qr:
+    get:
+      summary: Get active rotating QR token (teacher owner, TTL 30s)
+      operationId: getSessionQr
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Rotating QR token returned
+  /scan:
+    post:
+      summary: Scan QR code to record attendance (student)
+      operationId: scanAttendance
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sessionId, token]
+              properties:
+                sessionId: { type: string, format: uuid }
+                token: { type: string }
+      responses:
+        '200':
+          description: Attendance recorded and attendance.recorded emitted
+        '403':
+          description: Not enrolled in this subject
+        '409':
+          description: Already scanned or session closed
+        '410':
+          description: QR token expired
+  /sessions/{id}/close:
+    post:
+      summary: Close attendance session and mark absent students (teacher owner)
+      operationId: closeSession
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Session closed and attendance.absent events emitted
+  /me:
+    get:
+      summary: Student attendance history
+      operationId: getMyAttendance
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50 }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+      responses:
+        '200':
+          description: Attendance records
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

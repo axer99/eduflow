@@ -1,0 +1,389 @@
+openapi: 3.0.3
+info:
+  title: EduFlow Unified API
+  version: 1.0.0
+  description: Distributed teaching platform API Gateway specifications
+servers:
+  - url: http://localhost:8080
+paths:
+  /health:
+    get:
+      summary: Gateway health check
+      responses:
+        '200':
+          description: OK
+  /health/all:
+    get:
+      summary: Health check for gateway and all downstream services
+      responses:
+        '200':
+          description: Status map of all services
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: User login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200':
+          description: Login successful with JWT
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      summary: Current user info
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: User details
+  /api/auth/users:
+    get:
+      tags: [Auth]
+      summary: List users
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: role
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50 }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+      responses:
+        '200':
+          description: Users list
+    post:
+      tags: [Auth]
+      summary: Create user (admin)
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, fullName, role]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+                fullName: { type: string }
+                role: { type: string, enum: [student, teacher, admin] }
+      responses:
+        '201':
+          description: Created
+  /api/subjects:
+    get:
+      tags: [Courses]
+      summary: List subjects
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50 }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+      responses:
+        '200':
+          description: List of subjects
+    post:
+      tags: [Courses]
+      summary: Create subject (admin or teacher)
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                teacherId: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Subject created and subject.created emitted
+  /api/subjects/{id}/groups:
+    post:
+      tags: [Courses]
+      summary: Link group to subject
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [groupId]
+              properties:
+                groupId: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Linked
+  /api/groups:
+    get:
+      tags: [Courses]
+      summary: List groups
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50 }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+      responses:
+        '200':
+          description: Groups list
+    post:
+      tags: [Courses]
+      summary: Create group
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        '201':
+          description: Created
+  /api/resources/upload-url:
+    post:
+      tags: [Resources]
+      summary: Request upload URL for resource
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fileName, size]
+              properties:
+                fileName: { type: string }
+                size: { type: integer }
+      responses:
+        '200':
+          description: Presigned PUT URL
+  /api/resources:
+    get:
+      tags: [Resources]
+      summary: List resources
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: subjectId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50 }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+      responses:
+        '200':
+          description: List of resources
+    post:
+      tags: [Resources]
+      summary: Confirm resource publication (teacher owner)
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subjectId, kind, title, fileKey, fileName]
+              properties:
+                subjectId: { type: string, format: uuid }
+                kind: { type: string, enum: [course, tp] }
+                title: { type: string }
+                fileKey: { type: string }
+                fileName: { type: string }
+                deadline: { type: string, format: date-time }
+      responses:
+        '201':
+          description: Published
+        '403':
+          description: Forbidden (not subject owner)
+  /api/attendance/sessions:
+    post:
+      tags: [Attendance]
+      summary: Open attendance session (teacher owner)
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subjectId]
+              properties:
+                subjectId: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Opened
+        '403':
+          description: Forbidden (not subject owner)
+  /api/attendance/sessions/{id}/qr:
+    get:
+      tags: [Attendance]
+      summary: Get rotating QR token
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Token with 30s TTL
+  /api/attendance/scan:
+    post:
+      tags: [Attendance]
+      summary: Scan QR code
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sessionId, token]
+              properties:
+                sessionId: { type: string, format: uuid }
+                token: { type: string }
+      responses:
+        '200':
+          description: Recorded
+        '403':
+          description: Not enrolled
+        '409':
+          description: Already scanned
+        '410':
+          description: QR expired
+  /api/submissions/upload-url:
+    post:
+      tags: [Submissions]
+      summary: Request upload URL for TP submission
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resourceId, fileName, size]
+              properties:
+                resourceId: { type: string, format: uuid }
+                fileName: { type: string }
+                size: { type: integer }
+      responses:
+        '200':
+          description: Presigned upload URL
+  /api/submissions:
+    get:
+      tags: [Submissions]
+      summary: List submissions for a TP
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: resourceId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Submissions summary
+    post:
+      tags: [Submissions]
+      summary: Confirm TP submission
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resourceId, fileKey, fileName]
+              properties:
+                resourceId: { type: string, format: uuid }
+                fileKey: { type: string }
+                fileName: { type: string }
+      responses:
+        '201':
+          description: Submission confirmed with version receipt
+  /api/grades/{submissionId}:
+    put:
+      tags: [Grades]
+      summary: Grade a TP submission
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: submissionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [value]
+              properties:
+                value: { type: number, minimum: 0, maximum: 20 }
+                comment: { type: string }
+      responses:
+        '200':
+          description: Graded
+  /api/notifications:
+    get:
+      tags: [Notifications]
+      summary: Get notifications
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50 }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+      responses:
+        '200':
+          description: Notifications
+  /api/risk/students/{id}:
+    get:
+      tags: [Risk]
+      summary: Get student risk evaluation
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Risk score and reasons
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

@@ -10,10 +10,29 @@ async function setup({ app, db, broker, jwtSecret, log }) {
   redis.on('error', (e) => log.warn({ err: e.message }, 'redis error'));
   const guard = async (fn) => { try { return await fn(); } catch { throw new HttpError(503, 'qr_store_unavailable'); } };
   const auth = authenticate(jwtSecret);
-  await broker.consume({ queue: 'attendance-service.events', bindings: ['roster.updated'], db, handler: applyRoster });
+  await broker.consume({
+    queue: 'attendance-service.events',
+    bindings: ['roster.updated', 'subject.created'],
+    db,
+    handler: async (env, c) => {
+      if (env.type === 'roster.updated') return applyRoster(env, c);
+      if (env.type === 'subject.created') {
+        const d = env.data;
+        await c.query(`INSERT INTO subjects (id, teacher_id, name) VALUES ($1,$2,$3)
+                       ON CONFLICT (id) DO UPDATE SET teacher_id = EXCLUDED.teacher_id, name = EXCLUDED.name`,
+          [d.subjectId, d.teacherId, d.name]);
+      }
+    },
+  });
 
   app.post('/api/attendance/sessions', auth, requireRole('teacher'), async (req, res) => {
     const { subjectId } = z.object({ subjectId: z.string().uuid() }).parse(req.body);
+
+    // Ownership check: teacher must own the subject
+    const subj = (await db.query('SELECT teacher_id FROM subjects WHERE id = $1', [subjectId])).rows[0];
+    if (!subj) throw new HttpError(404, 'subject_not_found');
+    if (subj.teacher_id !== req.user.sub) throw new HttpError(403, 'not_subject_owner');
+
     await guard(() => redis.ping()); // cannot start a session without the QR store (503)
     const open = await db.query("SELECT 1 FROM sessions WHERE subject_id = $1 AND status = 'open'", [subjectId]);
     if (open.rowCount) throw new HttpError(409, 'session_already_open');
@@ -66,11 +85,21 @@ async function setup({ app, db, broker, jwtSecret, log }) {
   });
 
   app.get('/api/attendance/sessions/:id', auth, requireRole('teacher', 'admin'), async (req, res) => {
-    const { rows } = await db.query('SELECT student_id, status, scanned_at FROM attendance WHERE session_id = $1 ORDER BY scanned_at', [req.params.id]);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+    const page = Math.max(Number(req.query.page) || 1, 1);
+    const offset = Math.max(Number(req.query.offset) || (page - 1) * limit, 0);
+    const { rows } = await db.query('SELECT student_id, status, scanned_at FROM attendance WHERE session_id = $1 ORDER BY scanned_at LIMIT $2 OFFSET $3', [req.params.id, limit, offset]);
+    res.setHeader('X-Page', page);
+    res.setHeader('X-Limit', limit);
     res.json(rows);
   });
   app.get('/api/attendance/me', auth, requireRole('student'), async (req, res) => {
-    const { rows } = await db.query('SELECT a.session_id, s.subject_id, a.status, a.scanned_at FROM attendance a JOIN sessions s ON s.id = a.session_id WHERE a.student_id = $1 ORDER BY a.scanned_at DESC', [req.user.sub]);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+    const page = Math.max(Number(req.query.page) || 1, 1);
+    const offset = Math.max(Number(req.query.offset) || (page - 1) * limit, 0);
+    const { rows } = await db.query('SELECT a.session_id, s.subject_id, a.status, a.scanned_at FROM attendance a JOIN sessions s ON s.id = a.session_id WHERE a.student_id = $1 ORDER BY a.scanned_at DESC LIMIT $2 OFFSET $3', [req.user.sub, limit, offset]);
+    res.setHeader('X-Page', page);
+    res.setHeader('X-Limit', limit);
     res.json(rows);
   });
 }

@@ -1,0 +1,53 @@
+openapi: 3.0.3
+info:
+  title: EduFlow Risk Service API
+  version: 1.0.0
+  description: Student academic risk scoring and evaluation service
+servers:
+  - url: http://localhost:8080/api/risk
+paths:
+  /students/{id}:
+    get:
+      summary: Get student risk evaluation
+      operationId: getStudentRisk
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Risk score, category, and explainable reasons
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  studentId: { type: string, format: uuid }
+                  score: { type: number }
+                  level: { type: string, enum: [LOW, MEDIUM, HIGH] }
+                  reasons:
+                    type: array
+                    items: { type: string }
+  /groups/{id}:
+    get:
+      summary: Get ranked student risk list for a group (teacher or admin)
+      operationId: getGroupRisk
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Ranked list of students with risk scores
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

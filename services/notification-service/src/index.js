@@ -43,8 +43,15 @@ async function setup({ app, server, db, broker, jwtSecret, log }) {
     handler: (env, c) => (handlers[env.type] ? handlers[env.type](env, c) : undefined),
   });
 
-  app.get('/api/notifications', auth, async (req, res) =>
-    res.json((await db.query('SELECT * FROM notifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT 100', [req.user.sub])).rows));
+  app.get('/api/notifications', auth, async (req, res) => {
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+    const page = Math.max(Number(req.query.page) || 1, 1);
+    const offset = Math.max(Number(req.query.offset) || (page - 1) * limit, 0);
+    const { rows } = await db.query('SELECT * FROM notifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3', [req.user.sub, limit, offset]);
+    res.setHeader('X-Page', page);
+    res.setHeader('X-Limit', limit);
+    res.json(rows);
+  });
   app.post('/api/notifications/:id/read', auth, async (req, res) => {
     const r = await db.query('UPDATE notifications SET read_at = now() WHERE id = $1 AND user_id = $2', [req.params.id, req.user.sub]);
     if (!r.rowCount) throw new HttpError(404, 'not_found');
