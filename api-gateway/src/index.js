@@ -39,8 +39,8 @@ app.use(cors({ origin: u('CORS_ORIGIN', 'http://localhost:5173') }));
 app.use(rateLimit({ windowMs: 60_000, limit: 600, standardHeaders: true, legacyHeaders: false }));
 app.use('/api/auth/login', rateLimit({ windowMs: 60_000, limit: 20 })); // brute-force guard
 
-app.get('/health', (req, res) => res.json({ service: 'api-gateway', status: 'ok' }));
-app.get('/health/all', async (req, res) => {
+app.get(['/health', '/api/health'], (req, res) => res.json({ service: 'api-gateway', status: 'ok' }));
+app.get(['/health/all', '/api/health/all'], async (req, res) => {
   const out = {};
   await Promise.all([...new Set(ROUTES.map((r) => r[1]))].map(async (target) => {
     try { const r = await fetch(`${target}/health`, { signal: AbortSignal.timeout(1500) }); out[target] = (await r.json()).status; }

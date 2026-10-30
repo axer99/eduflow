@@ -40,6 +40,14 @@ async function setup({ app, db, broker, jwtSecret, log }) {
     res.status(201).json(rows[0]);
   });
 
+  app.get('/api/attendance/sessions/active', auth, requireRole('teacher'), async (req, res) => {
+    const { subjectId } = req.query;
+    if (!subjectId) throw new HttpError(400, 'subject_id_required');
+    const s = (await db.query("SELECT * FROM sessions WHERE subject_id = $1 AND teacher_id = $2 AND status = 'open' ORDER BY opened_at DESC LIMIT 1", [subjectId, req.user.sub])).rows[0];
+    if (!s) return res.status(404).json({ error: 'no_active_session' });
+    res.json(s);
+  });
+
   // The teacher UI polls this every ~20 s. One shared token per session, rotated every 30 s.
   app.get('/api/attendance/sessions/:id/qr', auth, requireRole('teacher'), async (req, res) => {
     const s = (await db.query("SELECT * FROM sessions WHERE id = $1 AND status = 'open'", [req.params.id])).rows[0];

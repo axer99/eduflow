@@ -22,6 +22,7 @@ Documentation: Interactive Swagger UI available at `/docs` (OpenAPI 3.0 specific
 | GET | /api/resources[?subjectId=] | any (filtered) | |
 | GET | /api/resources/:id/download | enrolled student, owner teacher, admin | presigned GET |
 | POST | /api/attendance/sessions | teacher | `{ subjectId }`; 409 if one is open, 503 if Redis down |
+| GET | /api/attendance/sessions/active | teacher | `?subjectId=` returns open session for teacher |
 | GET | /api/attendance/sessions/:id/qr | teacher | `{ token, expiresIn }` (shared token, TTL 30 s) |
 | POST | /api/attendance/scan | student | `{ sessionId, token }`; 410 expired, 409 duplicate, 403 not enrolled |
 | POST | /api/attendance/sessions/:id/close | teacher | marks absent + `attendance.absent` events |
