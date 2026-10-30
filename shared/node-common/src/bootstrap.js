@@ -8,6 +8,12 @@ const { createDb } = require('./db');
 const { Broker } = require('./rabbit');
 const { startOutboxPublisher, getOutboxStats } = require('./outbox');
 const { errorHandler } = require('./errors');
+const {
+  client,
+  metricsMiddleware,
+  outboxPendingEvents,
+  outboxOldestPendingSeconds,
+} = require('./metrics');
 
 const SQL = path.join(__dirname, '..', 'sql');
 
@@ -19,10 +25,11 @@ async function runService({ name, port, sqlFiles = [], setup }) {
   await db.migrate(path.join(SQL, 'common.sql'));
   for (const f of sqlFiles) await db.migrate(f);
 
-  const broker = new Broker(required('RABBITMQ_URL'), log);
+  const broker = new Broker(required('RABBITMQ_URL'), log, name);
   broker.start();
 
   const app = express();
+  app.use(metricsMiddleware(name));
   app.use(express.json({ limit: '1mb' }));
   app.use((req, res, next) => { req.id = req.headers['x-request-id'] || randomUUID(); res.setHeader('x-request-id', req.id); next(); });
   app.get('/health', async (req, res) => {
@@ -40,6 +47,17 @@ async function runService({ name, port, sqlFiles = [], setup }) {
     } catch (e) {
       res.status(500).json({ error: 'db_error', details: e.message });
     }
+  });
+
+  app.get('/metrics', async (req, res) => {
+    try {
+      const stats = await getOutboxStats(db);
+      const pending = stats.find((s) => s.status === 'PENDING');
+      outboxPendingEvents.set({ service: name }, pending ? pending.count : 0);
+      outboxOldestPendingSeconds.set({ service: name }, pending && pending.oldest_pending_sec ? pending.oldest_pending_sec : 0);
+    } catch {}
+    res.setHeader('Content-Type', client.register.contentType);
+    res.end(await client.register.metrics());
   });
 
   const server = http.createServer(app);

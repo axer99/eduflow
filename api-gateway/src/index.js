@@ -9,6 +9,7 @@ const pino = require('pino');
 const { rateLimit } = require('express-rate-limit');
 const { createProxyMiddleware } = require('http-proxy-middleware');
 const CircuitBreaker = require('opossum');
+const client = require('prom-client');
 
 const { tracingMiddleware } = require('./tracing');
 
@@ -16,6 +17,19 @@ const log = pino({ name: 'api-gateway' });
 const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) throw new Error('JWT_SECRET is required');
 const u = (k, d) => process.env[k] || d;
+
+client.collectDefaultMetrics({ prefix: 'eduflow_gateway_' });
+const gatewayRequestsTotal = new client.Counter({
+  name: 'eduflow_gateway_http_requests_total',
+  help: 'Total HTTP requests entering the API gateway',
+  labelNames: ['method', 'route', 'status_code'],
+});
+const gatewayRequestDuration = new client.Histogram({
+  name: 'eduflow_gateway_http_request_duration_seconds',
+  help: 'HTTP request duration through the API gateway',
+  labelNames: ['method', 'route', 'status_code'],
+  buckets: [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10],
+});
 
 // prefix -> upstream. Services re-verify the JWT themselves (defence in depth).
 const ROUTES = [
@@ -33,6 +47,18 @@ const PUBLIC = [['POST', '/api/auth/login']];
 
 const app = express();
 app.set('trust proxy', 1);
+app.use((req, res, next) => {
+  if (req.path === '/metrics') return next();
+  const start = process.hrtime();
+  res.on('finish', () => {
+    const diff = process.hrtime(start);
+    const duration = diff[0] + diff[1] / 1e9;
+    const route = req.baseUrl || req.path?.split('/')[2] ? `/${req.path.split('/')[1]}/${req.path.split('/')[2]}` : req.path;
+    gatewayRequestsTotal.inc({ method: req.method, route, status_code: String(res.statusCode) });
+    gatewayRequestDuration.observe({ method: req.method, route, status_code: String(res.statusCode) }, duration);
+  });
+  next();
+});
 app.use(tracingMiddleware);
 app.use(helmet());
 app.use(cors({ origin: u('CORS_ORIGIN', 'http://localhost:5173') }));
@@ -40,6 +66,10 @@ app.use(rateLimit({ windowMs: 60_000, limit: 600, standardHeaders: true, legacyH
 app.use('/api/auth/login', rateLimit({ windowMs: 60_000, limit: 20 })); // brute-force guard
 
 app.get(['/health', '/api/health'], (req, res) => res.json({ service: 'api-gateway', status: 'ok' }));
+app.get('/metrics', async (req, res) => {
+  res.setHeader('Content-Type', client.register.contentType);
+  res.end(await client.register.metrics());
+});
 app.get(['/health/all', '/api/health/all'], async (req, res) => {
   const out = {};
   await Promise.all([...new Set(ROUTES.map((r) => r[1]))].map(async (target) => {

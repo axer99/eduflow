@@ -1,5 +1,6 @@
 const amqp = require('amqplib');
 const { sleep } = require('./config');
+const { rabbitmqEventsConsumedTotal, rabbitmqHandlerErrorsTotal } = require('./metrics');
 const EXCHANGE = 'edu.events', DLX = 'edu.dlx', DEAD_QUEUE = 'edu.dead';
 const RETRY_LEVELS = [
   { suffix: 'retry.5s', ttl: 5000 },
@@ -26,7 +27,15 @@ async function processOnce(db, env, handler) {
 // Resilient broker client: never crashes the service when RabbitMQ is down, reconnects forever,
 // re-attaches consumers. Writes go through the DB outbox, so HTTP requests never depend on the broker.
 class Broker {
-  constructor(url, log) { this.url = url; this.log = log; this.ch = null; this.conn = null; this.consumers = []; this.stopped = false; }
+  constructor(url, log, serviceName = 'service') {
+    this.url = url;
+    this.log = log;
+    this.serviceName = serviceName;
+    this.ch = null;
+    this.conn = null;
+    this.consumers = [];
+    this.stopped = false;
+  }
   get ready() { return !!this.ch; }
   start() { this._loop(); }
   async _loop() {
@@ -95,8 +104,13 @@ class Broker {
       if (!msg) return;
       let env;
       try { env = JSON.parse(msg.content.toString()); } catch { return ch.nack(msg, false, false); }
-      try { await processOnce(db, env, handler); ch.ack(msg); }
-      catch (e) {
+      try {
+        await processOnce(db, env, handler);
+        ch.ack(msg);
+        rabbitmqEventsConsumedTotal.inc({ service: this.serviceName, event_type: env?.type || 'unknown', status: 'success' });
+      } catch (e) {
+        rabbitmqEventsConsumedTotal.inc({ service: this.serviceName, event_type: env?.type || 'unknown', status: 'error' });
+        rabbitmqHandlerErrorsTotal.inc({ service: this.serviceName, event_type: env?.type || 'unknown' });
         const attempt = (msg.properties.headers?.['x-attempt'] || 0) + 1;
         this.log.error({ err: e.message, type: env?.type, attempt }, 'event handler failed');
         if (attempt > maxAttempts || attempt > RETRY_LEVELS.length) {

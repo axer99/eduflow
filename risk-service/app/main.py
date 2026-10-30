@@ -4,13 +4,20 @@ import uuid
 from contextlib import asynccontextmanager
 
 import jwt
-from fastapi import Depends, FastAPI, Header, HTTPException
+import prometheus_client
+from prometheus_client import Counter, Histogram, Gauge, generate_latest, CONTENT_TYPE_LATEST
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 
 from . import config
 from .broker import Broker
 from .db import create_pool
 
 logging.basicConfig(level=logging.INFO)
+
+REQUEST_COUNT = Counter('eduflow_risk_http_requests_total', 'Total HTTP requests', ['method', 'endpoint', 'http_status'])
+REQUEST_DURATION = Histogram('eduflow_risk_http_request_duration_seconds', 'HTTP request duration', ['method', 'endpoint', 'http_status'])
+OUTBOX_PENDING = Gauge('eduflow_outbox_pending_events', 'Pending events in outbox', ['service'])
+OUTBOX_OLDEST = Gauge('eduflow_outbox_oldest_pending_seconds', 'Oldest pending event age in seconds', ['service'])
 
 
 @asynccontextmanager
@@ -25,6 +32,36 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="EduFlow risk-service", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def prometheus_middleware(request: Request, call_next):
+    if request.url.path == "/metrics":
+        return await call_next(request)
+    start_time = asyncio.get_event_loop().time()
+    response = await call_next(request)
+    duration = asyncio.get_event_loop().time() - start_time
+    status = str(response.status_code)
+    REQUEST_COUNT.labels(method=request.method, endpoint=request.url.path, http_status=status).inc()
+    REQUEST_DURATION.labels(method=request.method, endpoint=request.url.path, http_status=status).observe(duration)
+    return response
+
+
+@app.get("/metrics")
+async def metrics():
+    try:
+        row = await app.state.pool.fetchrow("""
+            SELECT 
+                COUNT(*)::int AS count,
+                ROUND(EXTRACT(EPOCH FROM (now() - MIN(created_at))))::int AS oldest_pending_sec
+            FROM events_outbox
+            WHERE status = 'PENDING'
+        """)
+        OUTBOX_PENDING.labels(service="risk-service").set(row["count"] if row else 0)
+        OUTBOX_OLDEST.labels(service="risk-service").set(row["oldest_pending_sec"] or 0 if row else 0)
+    except Exception:
+        pass
+    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 def user(authorization: str = Header(default="")) -> dict:

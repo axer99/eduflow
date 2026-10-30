@@ -38,8 +38,23 @@ Order of execution: 0 -> 1 -> 2 -> 4 -> 3 -> 5 -> 6. A fresh conversation resume
     4. Supported RISK_MODE=rules|ml in config.py and handlers.py.
     5. Added unit tests for rules, ML mode, and async event handlers in risk-service/tests (16/16 passed).
     6. Walkthrough artifact phase_4_walkthrough.md created.
-- [ ] Phase 3: frontend with Impeccable
-- [ ] Phase 5: observability and CI
+- [x] Phase 3: frontend with Impeccable
+  - Completed:
+    1. Visual design system established in DESIGN.md and frontend/src/styles.css adhering to ISLAIB Béja identity.
+    2. Implemented Login, Student Dashboard (courses, HTML5 QR camera scanner with 200/410/409/403 alerts, submissions, grades), Teacher Dashboard (subject picker, live 30s countdown QR projector, submissions desk, grading desk with risk badges), and Admin Supervision (user/group/subject provisioning, live 8-service health grid, outbox monitor, DLQ inspector & replay).
+    3. Captured full-page high-resolution screenshots in docs/screens/ (01_login.png, 02_student.png, 03_teacher.png, 03_teacher_projector.png, 04_admin.png).
+    4. Verified make design-check (0 violations), make smoke (green), make test (13/13 scenarios pass).
+    5. Created phase_3_walkthrough.md and committed.
+- [x] Phase 5: observability and CI
+  - Completed:
+    1. Implemented Prometheus metrics middleware in @eduflow/common (HTTP count/duration, outbox PENDING gauge, RabbitMQ handler errors).
+    2. Exposed /metrics on api-gateway and all 7 Node microservices via @eduflow/common.
+    3. Exposed /metrics on risk-service using prometheus-client in FastAPI.
+    4. Configured Prometheus scrape config in infra/prometheus.yml for gateway and all 8 services (9/9 targets up).
+    5. Provisioned Grafana datasource and dashboard in infra/grafana/dashboards/eduflow-overview.json.
+    6. Added observability profile to docker-compose.yml for Prometheus (port 9090) and Grafana (port 3000).
+    7. Created GitHub Actions CI workflow in .github/workflows/ci.yml (lint, tests, build, compose up, smoke, impeccable detect).
+    8. Verified stack and observability profile locally (docker compose --profile observability up -d), captured 05_observability_grafana.png, created phase_5_walkthrough.md.
 - [ ] Phase 6: report evidence and FINAL_REPORT.md
 
 ## Needs human
