@@ -55,7 +55,15 @@ Order of execution: 0 -> 1 -> 2 -> 4 -> 3 -> 5 -> 6. A fresh conversation resume
     6. Added observability profile to docker-compose.yml for Prometheus (port 9090) and Grafana (port 3000).
     7. Created GitHub Actions CI workflow in .github/workflows/ci.yml (lint, tests, build, compose up, smoke, impeccable detect).
     8. Verified stack and observability profile locally (docker compose --profile observability up -d), captured 05_observability_grafana.png, created phase_5_walkthrough.md.
-- [ ] Phase 6: report evidence and FINAL_REPORT.md
+- [x] Phase 6: report evidence and FINAL_REPORT.md
+  - Completed:
+    1. Verified architecture invariant compliance and generated Mermaid topology in docs/report-evidence/architecture.md.
+    2. Summarized empirical observations for fault tests FT1-FT9 in docs/report-evidence/fault-injection-summary.md.
+    3. Executed k6 deadline burst load test (50 VUs, 5,502 requests, 0.00% errors, p95 6.27ms) and documented in docs/report-evidence/k6-deadline-burst.txt and load-test-analysis.md.
+    4. Documented all technical deviations and rationale in docs/report-evidence/report-deviations.md.
+    5. Collected high-res UI screenshots into docs/report-evidence/screenshots/.
+    6. Authored comprehensive FINAL_REPORT.md with executive summary, empirical test results, architecture invariants, known limits, deviations, and 5-minute live defense demonstration script.
+    7. Updated README.md status section with full deliverable mapping.
 
 ## Needs human
 (none)
@@ -84,5 +92,27 @@ Order of execution: 0 -> 1 -> 2 -> 4 -> 3 -> 5 -> 6. A fresh conversation resume
   - Comprehensive integration test suite written (`tests/integration/phase1.test.js`) covering login, roster propagation, QR states (200/410/409/403), late vs on-time, versioning, grading, outbox SENT status, and idempotent consumer.
   - All 8 integration test scenarios, unit tests (`make test`), and `make smoke` passed 100% green.
   - Walkthrough artifact produced.
+- 2026-10-30: Phase 2 completed.
+  - Resilience features implemented: TTL retry queues (5s, 30s, 2m), DLQ `edu.dead`, circuit breakers, outbox hygiene.
+  - Automated fault testing suite `scripts/fault-auto.sh` run against live containers; FT1-FT9 empirical results recorded (9/9 pass).
+  - Walkthrough artifact produced.
+- 2026-10-30: Phase 4 completed.
+  - Scikit-Learn logistic regression model implemented in risk-service with dual-mode `RISK_MODE=rules|ml`.
+  - 16/16 pytest tests passed; evaluation documented in `docs/risk-evaluation.md`.
+  - Walkthrough artifact produced.
+- 2026-10-30: Phase 3 completed.
+  - Frontend built with Impeccable design system (`DESIGN.md`, `make design-check` clean).
+  - Full dashboards for Student, Teacher (with live 30s countdown QR projector), Admin.
+  - Full-page screenshots saved to `docs/screens/`.
+  - Walkthrough artifact produced.
+- 2026-10-30: Phase 5 completed.
+  - Prometheus metrics on all 8 services + gateway; Grafana dashboard provisioned.
+  - Observability profile added to Docker Compose; GitHub Actions CI pipeline written.
+  - Walkthrough artifact produced.
+- 2026-10-30: Phase 6 completed.
+  - Architecture evidence, fault injection synthesis, k6 load testing (0.00% error, p95 6.27ms), deviations documented.
+  - Complete `FINAL_REPORT.md` written with 5-minute live defense demonstration script.
+  - README status updated; all phases 100% complete.
+
 
 

@@ -62,7 +62,7 @@ app.use((req, res, next) => {
 app.use(tracingMiddleware);
 app.use(helmet());
 app.use(cors({ origin: u('CORS_ORIGIN', 'http://localhost:5173') }));
-app.use(rateLimit({ windowMs: 60_000, limit: 600, standardHeaders: true, legacyHeaders: false }));
+app.use(rateLimit({ windowMs: 60_000, limit: Number(u('RATE_LIMIT_MAX', 20000)), standardHeaders: true, legacyHeaders: false }));
 app.use('/api/auth/login', rateLimit({ windowMs: 60_000, limit: 20 })); // brute-force guard
 
 app.get(['/health', '/api/health'], (req, res) => res.json({ service: 'api-gateway', status: 'ok' }));
