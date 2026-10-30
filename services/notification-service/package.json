@@ -1,0 +1,16 @@
+{
+  "name": "notification-service",
+  "version": "1.0.0",
+  "private": true,
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js"
+  },
+  "dependencies": {
+    "@eduflow/common": "file:../../shared/node-common",
+    "nodemailer": "^6.9.14",
+    "socket.io": "^4.7.5",
+    "jsonwebtoken": "^9.0.2"
+  }
+}

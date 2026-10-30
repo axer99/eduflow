@@ -1,0 +1,13 @@
+/* Deliberately minimal: the visual design is a task for the "frontend" phase (see ANTIGRAVITY_PROMPT.md). */
+:root { font-family: system-ui, sans-serif; line-height: 1.45; color: #1d2b27; }
+body { margin: 0; background: #f6f8f7; }
+header { display: flex; gap: 1rem; align-items: center; padding: .75rem 1.25rem; background: #2f5d50; color: #fff; }
+header h1 { font-size: 1.1rem; margin: 0; flex: 1; }
+main { max-width: 980px; margin: 1.5rem auto; padding: 0 1rem; display: grid; gap: 1.25rem; }
+section { background: #fff; border: 1px solid #d9e2de; border-radius: 6px; padding: 1rem 1.25rem; }
+section h2 { margin-top: 0; font-size: 1.05rem; }
+input, select, button { font: inherit; padding: .4rem .6rem; margin: .15rem .25rem .15rem 0; }
+button { cursor: pointer; }
+table { border-collapse: collapse; width: 100%; } td, th { border-bottom: 1px solid #e5ece9; padding: .35rem; text-align: left; }
+.toast { position: fixed; right: 1rem; bottom: 1rem; background: #1d2b27; color: #fff; padding: .6rem .9rem; border-radius: 6px; }
+.err { color: #a02020; } .muted { color: #667; font-size: .9rem; } pre { white-space: pre-wrap; }

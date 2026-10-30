@@ -1,0 +1,33 @@
+# HTTP API (all calls go through the gateway, `http://localhost:8080`)
+
+Auth: `Authorization: Bearer <jwt>` (HS256, 2 h). Only `POST /api/auth/login` is public. `GET /health`, `GET /health/all` need no token.
+
+| Method | Path | Role | Notes |
+|---|---|---|---|
+| POST | /api/auth/login | public | -> `{ token, user }` |
+| GET | /api/auth/me | any | |
+| POST / GET | /api/auth/users | admin (GET: admin, teacher) | create user / list (`?role=student`) |
+| POST / GET | /api/subjects | admin, teacher / any (filtered by role) | |
+| POST | /api/subjects/:id/groups | admin | link a group -> `roster.updated` |
+| POST / GET | /api/groups | admin / admin, teacher | |
+| POST | /api/groups/:id/members | admin | `{ studentIds[] }` |
+| DELETE | /api/groups/:id/members/:studentId | admin | |
+| POST | /api/resources/upload-url | teacher | `{ fileName, size }` -> `{ uploadUrl, fileKey }` (PUT the file to MinIO) |
+| POST | /api/resources | teacher | confirm: `{ subjectId, kind, title, fileKey, fileName, deadline? }` |
+| GET | /api/resources[?subjectId=] | any (filtered) | |
+| GET | /api/resources/:id/download | enrolled student, owner teacher, admin | presigned GET |
+| POST | /api/attendance/sessions | teacher | `{ subjectId }`; 409 if one is open, 503 if Redis down |
+| GET | /api/attendance/sessions/:id/qr | teacher | `{ token, expiresIn }` (shared token, TTL 30 s) |
+| POST | /api/attendance/scan | student | `{ sessionId, token }`; 410 expired, 409 duplicate, 403 not enrolled |
+| POST | /api/attendance/sessions/:id/close | teacher | marks absent + `attendance.absent` events |
+| GET | /api/attendance/me | student | |
+| POST | /api/submissions/upload-url | student | `{ resourceId, fileName, size }` |
+| POST | /api/submissions | student | confirm: `{ resourceId, fileKey, fileName }` -> receipt `{ submissionId, version, status, submittedAt }` |
+| GET | /api/submissions?resourceId= | teacher, admin | `{ submitted[], missing[] }` |
+| GET | /api/submissions/mine | student | |
+| GET | /api/submissions/:id/download[?version=] | owner, teacher, admin | |
+| PUT | /api/grades/:submissionId | teacher (owner of the TP) | `{ value 0..20, comment? }` |
+| GET | /api/grades/me / GET /api/grades?resourceId= | student / teacher, admin | |
+| GET | /api/notifications, POST /api/notifications/:id/read | any | + Socket.IO `notification` event (`auth: { token }`) |
+| GET | /api/risk/students/:id | staff or the student | `{ score, level, reasons }` |
+| GET | /api/risk/groups/:id | teacher, admin | ranked list |
