@@ -21,7 +21,15 @@ Order of execution: 0 -> 1 -> 2 -> 4 -> 3 -> 5 -> 6. A fresh conversation resume
     5. Write OpenAPI specs in docs/openapi/*.yaml and serve Swagger UI at gateway /docs.
     6. Write automated integration tests covering login, roster, QR (200/410/409/403), late/on-time, versions, outbox SENT, idempotence.
     7. Wire into `make test`, verify green, create walkthrough artifact, commit "phase 1 done".
-- [ ] Phase 2: resilience, with real fault-injection results
+- [x] Phase 2: resilience, with real fault-injection results
+  - Completed:
+    1. Implemented TTL retry queues (5s, 30s, 2m) and DLX/DLQ (edu.dlx -> edu.dead) in shared/node-common/src/rabbit.js & risk-service/app/broker.py.
+    2. Added admin endpoints in gateway: GET /api/admin/dlq, POST /api/admin/dlq/:id/replay, GET /api/admin/queues, GET /api/admin/outbox.
+    3. Added outbox hygiene (periodic SENT purge > 7 days, /outbox/stats endpoint reporting PENDING count and age across all services).
+    4. Implemented opossum circuit breakers and 5s per-route timeouts in api-gateway, plus graceful shutdown (SIGTERM/SIGINT) in node-common and services.
+    5. Built automated fault testing script scripts/fault-auto.sh covering FT1-FT9.
+    6. Executed make fault-auto generating real empirical observations in docs/fault-injection-results.md (9/9 passed).
+    7. Integration tests (13/13) and smoke tests green, walkthrough artifact phase_2_walkthrough.md created.
 - [ ] Phase 4: risk service hardening
 - [ ] Phase 3: frontend with Impeccable (needs `make design-install` done once by a human)
 - [ ] Phase 5: observability and CI

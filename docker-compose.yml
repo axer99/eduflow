@@ -230,6 +230,7 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       PORT: 8080
       CORS_ORIGIN: http://localhost:5173
+      RABBITMQ_MANAGEMENT_URL: http://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:15672
     ports: ["8080:8080"]
     depends_on: [auth-service, course-service, resource-service, attendance-service, submission-service, grade-service, notification-service, risk-service]
 

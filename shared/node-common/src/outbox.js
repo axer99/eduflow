@@ -12,9 +12,16 @@ async function addEvent(client, type, data) {
 // Background publisher: PENDING -> broker -> SENT. At-least-once; consumers are idempotent.
 function startOutboxPublisher({ db, broker, log, intervalMs = 1000 }) {
   let stopped = false;
+  let lastPurge = 0;
   (async () => {
     while (!stopped) {
       try {
+        if (Date.now() - lastPurge > 3600_000) {
+          try {
+            await db.query("DELETE FROM events_outbox WHERE status = 'SENT' AND sent_at < now() - INTERVAL '7 days'");
+            lastPurge = Date.now();
+          } catch (pe) { log.warn({ err: pe.message }, 'outbox purge failed'); }
+        }
         if (broker.ready) {
           await db.tx(async (c) => {
             const { rows } = await c.query(
@@ -31,4 +38,21 @@ function startOutboxPublisher({ db, broker, log, intervalMs = 1000 }) {
   })();
   return () => { stopped = true; };
 }
-module.exports = { makeEnvelope, addEvent, startOutboxPublisher };
+
+async function getOutboxStats(db) {
+  const { rows } = await db.query(`
+    SELECT 
+      status, 
+      COUNT(*)::int AS count,
+      CASE 
+        WHEN status = 'PENDING' THEN ROUND(EXTRACT(EPOCH FROM (now() - MIN(created_at))))::int
+        ELSE NULL 
+      END AS oldest_pending_sec
+    FROM events_outbox
+    GROUP BY status
+  `);
+  return rows;
+}
+
+module.exports = { makeEnvelope, addEvent, startOutboxPublisher, getOutboxStats };
+

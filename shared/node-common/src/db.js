@@ -21,6 +21,7 @@ function createDb(connectionString, log) {
       catch (e) { await c.query('ROLLBACK'); throw e; }
       finally { c.release(); }
     },
+    async close() { await pool.end(); },
   };
 }
 module.exports = { createDb };

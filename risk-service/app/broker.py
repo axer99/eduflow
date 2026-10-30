@@ -12,12 +12,20 @@ from .handlers import handle, rescore
 log = logging.getLogger("risk.broker")
 
 
+RETRY_LEVELS = [
+    {"suffix": "retry.5s", "ttl": 5000},
+    {"suffix": "retry.30s", "ttl": 30000},
+    {"suffix": "retry.2m", "ttl": 120000},
+]
+
+
 class Broker:
     """Consumer + outbox publisher. Reconnects forever; the HTTP API never depends on RabbitMQ."""
 
     def __init__(self, pool: asyncpg.Pool):
         self.pool = pool
         self.exchange = None
+        self.ch = None
         self.ready = False
 
     async def run(self):
@@ -34,12 +42,24 @@ class Broker:
                     q = await ch.declare_queue(config.QUEUE, durable=True, arguments={"x-dead-letter-exchange": config.DLX})
                     for b in config.BINDINGS:
                         await q.bind(self.exchange, routing_key=b)
+                    for lvl in RETRY_LEVELS:
+                        await ch.declare_queue(
+                            f"{config.QUEUE}.{lvl['suffix']}",
+                            durable=True,
+                            arguments={
+                                "x-message-ttl": lvl["ttl"],
+                                "x-dead-letter-exchange": "",
+                                "x-dead-letter-routing-key": config.QUEUE,
+                            },
+                        )
+                    self.ch = ch
                     self.ready = True
                     log.info("rabbitmq connected")
                     await q.consume(self.on_message)
                     await asyncio.Future()  # run until the connection drops
             except Exception as e:  # noqa: BLE001
                 self.ready = False
+                self.ch = None
                 log.warning("rabbitmq unavailable: %s", e)
                 await asyncio.sleep(2)
 
@@ -55,17 +75,35 @@ class Broker:
         except Exception as e:  # noqa: BLE001
             attempt = int((msg.headers or {}).get("x-attempt", 0)) + 1
             log.error("handler failed (attempt %s): %s", attempt, e)
-            if attempt >= 3:
+            if attempt > 3 or attempt > len(RETRY_LEVELS) or not self.ch:
                 await msg.reject(requeue=False)  # -> edu.dlx -> edu.dead
             else:
                 await msg.ack()
-                await asyncio.sleep(attempt * attempt)
-                await self.exchange.default_exchange.publish(  # TODO(antigravity): TTL retry queues
-                    aio_pika.Message(msg.body, delivery_mode=aio_pika.DeliveryMode.PERSISTENT, headers={"x-attempt": attempt}), routing_key=config.QUEUE)
+                retry_queue = f"{config.QUEUE}.{RETRY_LEVELS[attempt - 1]['suffix']}"
+                headers = dict(msg.headers or {})
+                headers["x-attempt"] = attempt
+                await self.ch.default_exchange.publish(
+                    aio_pika.Message(
+                        msg.body,
+                        delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+                        message_id=msg.message_id,
+                        headers=headers,
+                    ),
+                    routing_key=retry_queue,
+                )
 
     async def publish_outbox_forever(self):
+        last_purge = 0.0
         while True:
             try:
+                now_ts = asyncio.get_event_loop().time()
+                if now_ts - last_purge > 3600:
+                    try:
+                        async with self.pool.acquire() as conn:
+                            await conn.execute("DELETE FROM events_outbox WHERE status = 'SENT' AND sent_at < now() - INTERVAL '7 days'")
+                        last_purge = now_ts
+                    except Exception as pe:  # noqa: BLE001
+                        log.warning("outbox purge failed: %s", pe)
                 if self.ready:
                     async with self.pool.acquire() as conn, conn.transaction():
                         rows = await conn.fetch("SELECT event_id, event_type, payload FROM events_outbox WHERE status = 'PENDING' ORDER BY created_at LIMIT 50 FOR UPDATE SKIP LOCKED")
