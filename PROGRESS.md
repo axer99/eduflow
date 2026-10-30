@@ -30,8 +30,15 @@ Order of execution: 0 -> 1 -> 2 -> 4 -> 3 -> 5 -> 6. A fresh conversation resume
     5. Built automated fault testing script scripts/fault-auto.sh covering FT1-FT9.
     6. Executed make fault-auto generating real empirical observations in docs/fault-injection-results.md (9/9 passed).
     7. Integration tests (13/13) and smoke tests green, walkthrough artifact phase_2_walkthrough.md created.
-- [ ] Phase 4: risk service hardening
-- [ ] Phase 3: frontend with Impeccable (needs `make design-install` done once by a human)
+- [x] Phase 4: risk service hardening
+  - Completed:
+    1. Built synthetic dataset generator scripts/generate_risk_data.py creating 1500 realistic synthetic records.
+    2. Implemented ML scoring model in risk-service/app/ml_scoring.py with Scikit-Learn Logistic Regression.
+    3. Documented evaluation in docs/risk-evaluation.md (95.33% accuracy, 98.53% precision, 83.75% recall, 95.27% ROC AUC).
+    4. Supported RISK_MODE=rules|ml in config.py and handlers.py.
+    5. Added unit tests for rules, ML mode, and async event handlers in risk-service/tests (16/16 passed).
+    6. Walkthrough artifact phase_4_walkthrough.md created.
+- [ ] Phase 3: frontend with Impeccable
 - [ ] Phase 5: observability and CI
 - [ ] Phase 6: report evidence and FINAL_REPORT.md
 

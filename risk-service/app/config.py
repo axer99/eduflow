@@ -6,3 +6,5 @@ JWT_SECRET = os.environ.get("JWT_SECRET", "")
 EXCHANGE, DLX, DEAD_QUEUE = "edu.events", "edu.dlx", "edu.dead"
 QUEUE = "risk-service.events"
 BINDINGS = ["roster.updated", "resource.published", "attendance.recorded", "attendance.absent", "submission.created", "grade.published"]
+RISK_MODE = os.environ.get("RISK_MODE", "rules").lower()
+

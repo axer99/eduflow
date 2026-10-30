@@ -1,7 +1,9 @@
 import uuid
 
+from . import config
 from .db import add_event
 from .scoring import Indicators, compute_score
+from .ml_scoring import compute_ml_score
 
 MISSING_TP_SQL = """
 SELECT count(*) FROM tps t
@@ -17,7 +19,10 @@ async def rescore(conn, student_id: uuid.UUID) -> None:
         sessions_total=row["sessions_total"] if row else 0, sessions_absent=row["sessions_absent"] if row else 0,
         submissions_total=row["submissions_total"] if row else 0, submissions_late=row["submissions_late"] if row else 0,
         grades=list(row["grades"]) if row else [], missing_tp=await conn.fetchval(MISSING_TP_SQL, student_id))
-    score, level, reasons = compute_score(ind)
+    if config.RISK_MODE == "ml":
+        score, level, reasons = compute_ml_score(ind)
+    else:
+        score, level, reasons = compute_score(ind)
     prev = await conn.fetchval("SELECT level FROM risk_scores WHERE student_id = $1", student_id)
     import json
     await conn.execute(
