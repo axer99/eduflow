@@ -5,6 +5,7 @@ import { api, uploadFile } from '../api.js';
 export default function Teacher() {
   const [subjects, setSubjects] = useState([]);
   const [subjectId, setSubjectId] = useState('');
+  const [activeTab, setActiveTab] = useState('attendance'); // 'attendance' | 'resources' | 'grading'
   const [resources, setResources] = useState([]);
   const [form, setForm] = useState({ kind: 'tp', title: '', deadline: '' });
   const [publishing, setPublishing] = useState(false);
@@ -18,10 +19,10 @@ export default function Teacher() {
   const [selectedTp, setSelectedTp] = useState(null);
   const [submissionsData, setSubmissionsData] = useState(null);
   const [studentRisks, setStudentRisks] = useState({});
-  const [gradingSubId, setGradingSubId] = useState(null);
+  const [gradingSub, setGradingSub] = useState(null); // full sub object or null
   const [gradeInput, setGradeInput] = useState({ value: '', comment: '' });
 
-  const [alert, setAlert] = useState(null); // { type: 'success'|'danger'|'warning', text: '' }
+  const [alert, setAlert] = useState(null); // { type: 'success'|'danger'|'warning'|'info', text: '' }
 
   // Load teacher subjects on mount
   useEffect(() => {
@@ -37,8 +38,15 @@ export default function Teacher() {
   useEffect(() => {
     if (subjectId) {
       api(`/resources?subjectId=${subjectId}`)
-        .then(setResources)
+        .then((res) => {
+          setResources(res);
+          const tps = res.filter((r) => r.kind === 'tp');
+          if (tps.length > 0 && (!selectedTp || selectedTp.subject_id !== subjectId)) {
+            viewSubmissions(tps[0]);
+          }
+        })
         .catch(() => setResources([]));
+
       api(`/attendance/sessions/active?subjectId=${subjectId}`)
         .then(setSession)
         .catch(() => setSession(null));
@@ -179,7 +187,7 @@ export default function Teacher() {
   const submitGrade = async (submissionId) => {
     const val = parseFloat(gradeInput.value);
     if (isNaN(val) || val < 0 || val > 20) {
-      setAlert({ type: 'warning', text: 'La note doit être comprise entre 0 et 20.' });
+      setAlert({ type: 'warning', text: 'La note doit être un nombre compris entre 0 et 20.' });
       return;
     }
     setAlert(null);
@@ -188,8 +196,8 @@ export default function Teacher() {
         method: 'PUT',
         body: { value: val, comment: gradeInput.comment || undefined },
       });
-      setAlert({ type: 'success', text: `Note de ${val}/20 enregistrée et publiée.` });
-      setGradingSubId(null);
+      setAlert({ type: 'success', text: `Note de ${val}/20 enregistrée et publiée avec succès.` });
+      setGradingSub(null);
       setGradeInput({ value: '', comment: '' });
       if (selectedTp) viewSubmissions(selectedTp);
     } catch (e) {
@@ -197,284 +205,489 @@ export default function Teacher() {
     }
   };
 
+  const setDeadlinePreset = (days) => {
+    const d = new Date();
+    d.setDate(d.getDate() + days);
+    d.setHours(23, 59, 0, 0);
+    const pad = (n) => String(n).padStart(2, '0');
+    const str = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    setForm({ ...form, deadline: str });
+  };
+
+  const tpsList = resources.filter((r) => r.kind === 'tp');
+
   return (
     <>
       {alert && (
-        <div className={`alert alert-${alert.type}`}>
+        <div className={`alert alert-${alert.type}`} role="status">
           <span>{alert.text}</span>
         </div>
       )}
 
-      {/* 1. Subject Selector */}
-      <section className="card">
-        <h2>Matière Active</h2>
-        <div className="flex-row">
-          <label style={{ fontWeight: 600 }}>Sélectionner la classe / matière :</label>
-          <select
-            value={subjectId}
-            onChange={(e) => setSubjectId(e.target.value)}
-            style={{ minWidth: '260px' }}
-          >
-            {subjects.map((s) => (
-              <option key={s.id} value={s.id}>{s.name}</option>
-            ))}
-          </select>
-        </div>
-      </section>
-
-      {/* 2. Live Attendance Session (Projector Mode) */}
-      <section className="card">
-        <h2>
-          <span>Séance de Présence & Code QR</span>
-          {session ? (
-            <span className="badge badge-ontime">Séance en cours</span>
-          ) : (
-            <span className="badge badge-pending">Aucune séance active</span>
-          )}
-        </h2>
-
-        {!session ? (
+      {/* Top Banner: Active Subject & Class Status */}
+      <div className="hero-card">
+        <div className="flex-between">
           <div>
-            <p className="text-muted" style={{ margin: '0 0 1rem' }}>
-              Ouvrez une séance en classe pour projeter le code QR dynamique aux étudiants.
-            </p>
-            <button className="btn btn-primary" onClick={openSession} disabled={!subjectId}>
-              Ouvrir la séance de présence
-            </button>
+            <span className="text-muted" style={{ fontWeight: 600, display: 'block', marginBottom: '0.25rem' }}>
+              CLASSE & MATIÈRE ACTIVE
+            </span>
+            <div className="flex-row">
+              <select
+                value={subjectId}
+                onChange={(e) => setSubjectId(e.target.value)}
+                style={{ fontWeight: 600, minWidth: '280px', fontSize: '1.05rem', padding: '0.65rem 1rem' }}
+              >
+                {subjects.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
-        ) : (
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-              <p className="text-muted" style={{ margin: 0 }}>
-                Projetez ce code QR sur l’écran de la salle. Le jeton s’actualise automatiquement.
+
+          <div className="flex-row">
+            {session ? (
+              <span className="projector-status-pill">
+                <span className="pulse-dot"></span>
+                Séance de présence active
+              </span>
+            ) : (
+              <span className="badge badge-pending" style={{ padding: '0.5rem 0.85rem' }}>
+                Aucune séance en cours
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Main Tabbed Navigation */}
+      <nav className="nav-tabs" aria-label="Espaces enseignant">
+        <button
+          className={`nav-tab ${activeTab === 'attendance' ? 'active' : ''}`}
+          onClick={() => setActiveTab('attendance')}
+        >
+          <span>🎯 Séance & QR Projecteur</span>
+          {session && <span className="pulse-dot" style={{ marginLeft: '4px' }}></span>}
+        </button>
+
+        <button
+          className={`nav-tab ${activeTab === 'resources' ? 'active' : ''}`}
+          onClick={() => setActiveTab('resources')}
+        >
+          <span>📚 Documents & TPs</span>
+          <span className="nav-tab-badge">{resources.length}</span>
+        </button>
+
+        <button
+          className={`nav-tab ${activeTab === 'grading' ? 'active' : ''}`}
+          onClick={() => setActiveTab('grading')}
+        >
+          <span>📝 Pupitre de Notation & Risques</span>
+          <span className="nav-tab-badge">{tpsList.length}</span>
+        </button>
+      </nav>
+
+      {/* TAB 1: ATTENDANCE & QR PROJECTOR */}
+      {activeTab === 'attendance' && (
+        <section className="card">
+          <div className="flex-between" style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem', marginBottom: '1.25rem' }}>
+            <div>
+              <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Émargement & Projection du Code QR</h2>
+              <p className="text-muted" style={{ margin: '0.25rem 0 0' }}>
+                Projetez ce code sur l’écran de l'amphi. Les étudiants le scannent depuis leur smartphone.
               </p>
+            </div>
+            {session && (
               <button className="btn btn-danger" onClick={closeSession}>
                 Clôturer la séance
               </button>
+            )}
+          </div>
+
+          {!session ? (
+            <div style={{ textAlign: 'center', padding: '3rem 1.5rem', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-lg)' }}>
+              <div style={{ fontSize: '3rem', marginBottom: '1rem' }}>🎓</div>
+              <h3 style={{ margin: '0 0 0.5rem' }}>Prêt à commencer le cours ?</h3>
+              <p className="text-muted" style={{ maxWidth: '480px', margin: '0 auto 1.5rem' }}>
+                Ouvrez la séance pour générer le code QR dynamique (renouvelé automatiquement toutes les 30 secondes via Redis).
+              </p>
+              <button className="btn btn-primary" onClick={openSession} disabled={!subjectId} style={{ padding: '0.75rem 2rem', fontSize: '1rem' }}>
+                Ouvrir la séance de présence
+              </button>
+            </div>
+          ) : (
+            <div className="projector-card">
+              <div className="flex-between" style={{ marginBottom: '1rem' }}>
+                <span className="projector-status-pill">
+                  <span className="pulse-dot"></span>
+                  Projection active en classe
+                </span>
+                <span className="badge badge-ontime" style={{ fontSize: '0.85rem' }}>
+                  Jeton dynamique Redis (TTL 30s)
+                </span>
+              </div>
+
+              {qr ? (
+                <div>
+                  <div className="projector-qr-box">
+                    <QRCodeSVG
+                      value={JSON.stringify({ sessionId: qr.sessionId, token: qr.token })}
+                      size={280}
+                      level="H"
+                    />
+                  </div>
+
+                  <div className="countdown-bar-container" style={{ maxWidth: '360px', margin: '1rem auto' }}>
+                    <div
+                      className="countdown-bar"
+                      style={{
+                        width: `${Math.max(0, (countdown / 30) * 100)}%`,
+                        background: countdown <= 5 ? '#dc2626' : 'var(--primary)',
+                      }}
+                    ></div>
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'center', gap: '1.5rem', fontSize: '0.95rem' }}>
+                    <span className="text-muted">Séance : <strong>{qr.sessionId.slice(0, 8)}…</strong></span>
+                    <span style={{ fontWeight: 700, color: countdown <= 5 ? '#dc2626' : 'var(--text-primary)' }}>
+                      Renouvellement dans : {countdown} s
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-muted">Génération du code QR en cours…</p>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 2: PUBLISH DOCUMENTS & TPS */}
+      {activeTab === 'resources' && (
+        <div style={{ display: 'grid', gap: '1.5rem' }}>
+          <section className="card">
+            <h2>Publier un Document ou Devoir (TP)</h2>
+            <div className="grid-2" style={{ marginBottom: '1rem' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>
+                  Type de contenu
+                </label>
+                <select
+                  value={form.kind}
+                  onChange={(e) => setForm({ ...form, kind: e.target.value })}
+                  style={{ width: '100%' }}
+                >
+                  <option value="tp">Travail Pratique (TP à rendre)</option>
+                  <option value="course">Support de cours (PDF / Document)</option>
+                </select>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>
+                  Titre du document
+                </label>
+                <input
+                  placeholder="ex: TP 1 — Communication RabbitMQ"
+                  value={form.title}
+                  onChange={(e) => setForm({ ...form, title: e.target.value })}
+                  style={{ width: '100%' }}
+                />
+              </div>
             </div>
 
-            {qr && (
-              <div className="qr-projector-box">
-                <div style={{ background: '#ffffff', padding: '1rem', display: 'inline-block', borderRadius: '8px' }}>
-                  <QRCodeSVG
-                    value={JSON.stringify({ sessionId: qr.sessionId, token: qr.token })}
-                    size={260}
-                    level="H"
+            {form.kind === 'tp' && (
+              <div style={{ background: 'var(--bg-subtle)', padding: '1rem', borderRadius: 'var(--radius-md)', marginBottom: '1.25rem' }}>
+                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>
+                  Date et heure limite de rendu
+                </label>
+                <div className="flex-row">
+                  <input
+                    type="datetime-local"
+                    value={form.deadline}
+                    onChange={(e) => setForm({ ...form, deadline: e.target.value })}
+                    style={{ minWidth: '260px' }}
                   />
-                </div>
-
-                <div className="countdown-bar-container">
-                  <div
-                    className="countdown-bar"
-                    style={{ width: `${Math.max(0, (countdown / 30) * 100)}%` }}
-                  ></div>
-                </div>
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                  <span>Jeton actif</span>
-                  <span style={{ fontWeight: 700 }}>Expiration dans {countdown} s</span>
+                  <div className="flex-row" style={{ gap: '0.35rem' }}>
+                    <button type="button" className="btn btn-secondary" style={{ minHeight: '36px', fontSize: '0.8rem' }} onClick={() => setDeadlinePreset(3)}>
+                      +3 jours
+                    </button>
+                    <button type="button" className="btn btn-secondary" style={{ minHeight: '36px', fontSize: '0.8rem' }} onClick={() => setDeadlinePreset(7)}>
+                      +1 semaine
+                    </button>
+                    <button type="button" className="btn btn-secondary" style={{ minHeight: '36px', fontSize: '0.8rem' }} onClick={() => setDeadlinePreset(14)}>
+                      +2 semaines
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
-          </div>
-        )}
-      </section>
 
-      {/* 3. Publish Document or TP */}
-      <section className="card">
-        <h2>Publier un Document ou Devoir (TP)</h2>
-        <div className="grid-2">
-          <div>
-            <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>Type</label>
-            <select
-              value={form.kind}
-              onChange={(e) => setForm({ ...form, kind: e.target.value })}
-              style={{ width: '100%' }}
-            >
-              <option value="tp">Travail Pratique (TP à rendre)</option>
-              <option value="course">Support de cours (PDF)</option>
-            </select>
-          </div>
+            <div>
+              <label className="btn btn-primary" style={{ cursor: 'pointer', padding: '0.75rem 1.5rem' }}>
+                {publishing ? 'Publication vers MinIO en cours…' : '📁 Sélectionner le fichier et publier'}
+                <input
+                  type="file"
+                  style={{ display: 'none' }}
+                  disabled={publishing}
+                  onChange={(e) => e.target.files[0] && handlePublish(e.target.files[0])}
+                />
+              </label>
+            </div>
+          </section>
 
-          <div>
-            <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>Titre</label>
-            <input
-              placeholder="ex: TP 1 — Communication RabbitMQ"
-              value={form.title}
-              onChange={(e) => setForm({ ...form, title: e.target.value })}
-              style={{ width: '100%' }}
-            />
-          </div>
-        </div>
-
-        {form.kind === 'tp' && (
-          <div style={{ marginTop: '1rem' }}>
-            <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>Date limite de rendu</label>
-            <input
-              type="datetime-local"
-              value={form.deadline}
-              onChange={(e) => setForm({ ...form, deadline: e.target.value })}
-              style={{ width: '100%', maxWidth: '320px' }}
-            />
-          </div>
-        )}
-
-        <div style={{ marginTop: '1rem' }}>
-          <label className="btn btn-primary" style={{ cursor: 'pointer' }}>
-            {publishing ? 'Publication en cours…' : 'Choisir le fichier et publier'}
-            <input
-              type="file"
-              style={{ display: 'none' }}
-              disabled={publishing}
-              onChange={(e) => e.target.files[0] && handlePublish(e.target.files[0])}
-            />
-          </label>
-        </div>
-      </section>
-
-      {/* 4. Submissions Desk & Grading */}
-      <section className="card">
-        <h2>Travaux Pratiques & Évaluation des Rendus</h2>
-
-        <div className="table-responsive">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Titre du TP</th>
-                <th>Date limite</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {resources.filter((r) => r.kind === 'tp').length === 0 ? (
-                <tr>
-                  <td colSpan="3" className="text-muted">Aucun TP publié dans cette matière.</td>
-                </tr>
-              ) : (
-                resources.filter((r) => r.kind === 'tp').map((r) => (
-                  <tr key={r.id}>
-                    <td style={{ fontWeight: 600 }}>{r.title}</td>
-                    <td>{r.deadline ? new Date(r.deadline).toLocaleString('fr-FR') : 'Sans délai'}</td>
-                    <td>
-                      <button className="btn btn-secondary" onClick={() => viewSubmissions(r)}>
-                        Consulter les rendus
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        {selectedTp && submissionsData && (
-          <div style={{ marginTop: '1.5rem', borderTop: '2px solid var(--border-color)', paddingTop: '1rem' }}>
-            <h3>Rendus reçus pour : {selectedTp.title}</h3>
-            <p className="text-muted" style={{ marginBottom: '1rem' }}>
-              {submissionsData.submitted.length} copie(s) rendue(s) • {submissionsData.missing.length} étudiant(s) n’ont pas rendu.
-            </p>
-
-            {submissionsData.submitted.length === 0 ? (
-              <p className="text-muted">Aucun étudiant n’a encore déposé ce devoir.</p>
+          <section className="card">
+            <h2>Documents et Devoirs Publiés ({resources.length})</h2>
+            {resources.length === 0 ? (
+              <p className="text-muted">Aucun document publié dans cette matière.</p>
             ) : (
               <div className="table-responsive">
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>Étudiant</th>
-                      <th>Version</th>
-                      <th>Dépôt</th>
-                      <th>Indicateur Risque</th>
-                      <th>Actions & Notation</th>
+                      <th>Type</th>
+                      <th>Titre</th>
+                      <th>Date limite</th>
+                      <th>Publication</th>
+                      <th>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {submissionsData.submitted.map((sub) => {
-                      const risk = studentRisks[sub.student_id];
-                      const riskBadgeClass = !risk
-                        ? 'badge-pending'
-                        : risk.level === 'HIGH'
-                        ? 'badge-risk-high'
-                        : risk.level === 'MEDIUM'
-                        ? 'badge-risk-med'
-                        : 'badge-risk-low';
-
-                      return (
-                        <tr key={sub.id}>
-                          <td style={{ fontFamily: 'var(--font-mono)', fontSize: '0.85rem' }}>
-                            {sub.student_id.slice(0, 8)}…
-                          </td>
-                          <td>v{sub.version}</td>
-                          <td>
-                            <span className={`badge ${sub.status === 'LATE' ? 'badge-late' : 'badge-ontime'}`}>
-                              {sub.status === 'LATE' ? 'En retard' : 'À temps'}
-                            </span>
-                          </td>
-                          <td>
-                            <span
-                              className={`badge ${riskBadgeClass}`}
-                              title={Array.isArray(risk?.reasons) ? risk.reasons.join('; ') : (typeof risk?.reasons === 'string' ? risk.reasons : '')}
-                            >
-                              {risk ? `${risk.level} (${risk.score})` : 'Calcul…'}
-                            </span>
-                          </td>
-                          <td>
-                            <div className="flex-row">
-                              <button className="btn btn-secondary" onClick={() => downloadSubmission(sub.id)}>
-                                Télécharger
-                              </button>
+                    {resources.map((r) => (
+                      <tr key={r.id}>
+                        <td>
+                          <span className={`badge ${r.kind === 'tp' ? 'badge-ontime' : 'badge-pending'}`}>
+                            {r.kind === 'tp' ? 'TP à rendre' : 'Support de cours'}
+                          </span>
+                        </td>
+                        <td style={{ fontWeight: 600 }}>{r.title}</td>
+                        <td>
+                          {r.deadline ? (
+                            <span>{new Date(r.deadline).toLocaleString('fr-FR')}</span>
+                          ) : (
+                            <span className="text-muted">—</span>
+                          )}
+                        </td>
+                        <td className="text-muted">
+                          {new Date(r.created_at).toLocaleDateString('fr-FR')}
+                        </td>
+                        <td>
+                          <div className="flex-row">
+                            {r.kind === 'tp' && (
                               <button
                                 className="btn btn-primary"
+                                style={{ minHeight: '34px', fontSize: '0.82rem' }}
                                 onClick={() => {
-                                  setGradingSubId(sub.id);
-                                  setGradeInput({ value: '', comment: '' });
+                                  setActiveTab('grading');
+                                  viewSubmissions(r);
                                 }}
                               >
-                                Noter
+                                Évaluer les rendus
                               </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
             )}
+          </section>
+        </div>
+      )}
 
-            {gradingSubId && (
-              <div className="card" style={{ marginTop: '1rem', background: 'var(--bg-subtle)' }}>
-                <h4 style={{ margin: '0 0 0.5rem' }}>Saisir la note d’évaluation</h4>
-                <div className="flex-row">
-                  <input
-                    type="number"
-                    min="0"
-                    max="20"
-                    step="0.25"
-                    placeholder="Note / 20"
-                    value={gradeInput.value}
-                    onChange={(e) => setGradeInput({ ...gradeInput, value: e.target.value })}
-                    style={{ width: '120px' }}
-                  />
-                  <input
-                    type="text"
-                    placeholder="Commentaire pédagogique"
-                    value={gradeInput.comment}
-                    onChange={(e) => setGradeInput({ ...gradeInput, comment: e.target.value })}
-                    style={{ flex: 1, minWidth: '200px' }}
-                  />
-                  <button className="btn btn-primary" onClick={() => submitGrade(gradingSubId)}>
-                    Publier la note
-                  </button>
-                  <button className="btn btn-secondary" onClick={() => setGradingSubId(null)}>
-                    Annuler
-                  </button>
-                </div>
+      {/* TAB 3: GRADING & RISK MONITORING DESK */}
+      {activeTab === 'grading' && (
+        <section className="card">
+          <div className="flex-between" style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem', marginBottom: '1.25rem' }}>
+            <div>
+              <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Pupitre de Notation & Détection des Risques</h2>
+              <p className="text-muted" style={{ margin: '0.25rem 0 0' }}>
+                Évaluez les travaux déposés et visualisez les alertes de risque pédagogique calculées par l’IA.
+              </p>
+            </div>
+
+            {tpsList.length > 0 && (
+              <div className="flex-row">
+                <label style={{ fontSize: '0.85rem', fontWeight: 600 }}>Choisir le TP :</label>
+                <select
+                  value={selectedTp?.id || ''}
+                  onChange={(e) => {
+                    const tp = tpsList.find((t) => t.id === e.target.value);
+                    if (tp) viewSubmissions(tp);
+                  }}
+                  style={{ minWidth: '220px' }}
+                >
+                  {tpsList.map((tp) => (
+                    <option key={tp.id} value={tp.id}>
+                      {tp.title}
+                    </option>
+                  ))}
+                </select>
               </div>
             )}
           </div>
-        )}
-      </section>
+
+          {tpsList.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '2rem', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)' }}>
+              <p className="text-muted" style={{ margin: 0 }}>
+                Aucun TP à rendre n’a été publié dans cette matière. Publiez-en un dans l’onglet <strong>Documents & TPs</strong>.
+              </p>
+            </div>
+          ) : !selectedTp ? (
+            <p className="text-muted">Sélectionnez un TP ci-dessus pour consulter les rendus.</p>
+          ) : !submissionsData ? (
+            <p className="text-muted">Chargement des copies…</p>
+          ) : (
+            <div>
+              <div className="flex-row" style={{ gap: '1rem', marginBottom: '1.25rem' }}>
+                <div className="stat-card" style={{ flex: 1 }}>
+                  <div className="stat-val">{submissionsData.submitted.length}</div>
+                  <div className="stat-label">Copies rendues</div>
+                </div>
+                <div className="stat-card" style={{ flex: 1 }}>
+                  <div className="stat-val" style={{ color: '#dc2626' }}>{submissionsData.missing.length}</div>
+                  <div className="stat-label">Non rendus</div>
+                </div>
+              </div>
+
+              {submissionsData.submitted.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '2rem', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)' }}>
+                  <p className="text-muted" style={{ margin: 0 }}>
+                    Aucun étudiant n’a encore déposé sa copie pour <strong>{selectedTp.title}</strong>.
+                  </p>
+                </div>
+              ) : (
+                <div className="table-responsive">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Étudiant</th>
+                        <th>Version</th>
+                        <th>Horodatage</th>
+                        <th>Indicateur Risque</th>
+                        <th>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {submissionsData.submitted.map((sub) => {
+                        const risk = studentRisks[sub.student_id];
+                        const riskBadgeClass = !risk
+                          ? 'badge-pending'
+                          : risk.level === 'HIGH'
+                          ? 'badge-risk-high'
+                          : risk.level === 'MEDIUM'
+                          ? 'badge-risk-med'
+                          : 'badge-risk-low';
+
+                        return (
+                          <tr key={sub.id}>
+                            <td style={{ fontWeight: 600 }}>
+                              <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.85rem' }}>
+                                {sub.student_id.slice(0, 8)}…
+                              </span>
+                            </td>
+                            <td>v{sub.version}</td>
+                            <td>
+                              <span className={`badge ${sub.status === 'LATE' ? 'badge-late' : 'badge-ontime'}`}>
+                                {sub.status === 'LATE' ? 'En retard' : 'À temps'}
+                              </span>
+                            </td>
+                            <td>
+                              <span
+                                className={`badge ${riskBadgeClass}`}
+                                title={Array.isArray(risk?.reasons) ? risk.reasons.join('; ') : (typeof risk?.reasons === 'string' ? risk.reasons : '')}
+                                style={{ cursor: 'help' }}
+                              >
+                                {risk ? `${risk.level} (${risk.score})` : 'Calcul…'}
+                              </span>
+                            </td>
+                            <td>
+                              <div className="flex-row">
+                                <button
+                                  className="btn btn-secondary"
+                                  style={{ minHeight: '34px', fontSize: '0.82rem' }}
+                                  onClick={() => downloadSubmission(sub.id)}
+                                >
+                                  📥 Télécharger
+                                </button>
+                                <button
+                                  className="btn btn-primary"
+                                  style={{ minHeight: '34px', fontSize: '0.82rem' }}
+                                  onClick={() => {
+                                    setGradingSub(sub);
+                                    setGradeInput({ value: '', comment: '' });
+                                  }}
+                                >
+                                  ✏️ Noter
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Focused Grading Modal */}
+          {gradingSub && (
+            <div className="modal-overlay">
+              <div className="modal-card">
+                <h3 style={{ margin: '0 0 0.5rem' }}>Évaluer la copie de l'étudiant</h3>
+                <p className="text-muted" style={{ margin: '0 0 1.25rem' }}>
+                  Étudiant : <code>{gradingSub.student_id}</code> (v{gradingSub.version})
+                </p>
+
+                <div style={{ display: 'grid', gap: '1rem', marginBottom: '1.5rem' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>
+                      Note sur 20
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="20"
+                      step="0.25"
+                      placeholder="ex: 15.5"
+                      value={gradeInput.value}
+                      autoFocus
+                      onChange={(e) => setGradeInput({ ...gradeInput, value: e.target.value })}
+                      style={{ width: '100%', fontSize: '1.1rem', fontWeight: 700 }}
+                    />
+                  </div>
+
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>
+                      Commentaire pédagogique
+                    </label>
+                    <textarea
+                      rows={3}
+                      placeholder="Remarques pédagogiques pour l'étudiant…"
+                      value={gradeInput.comment}
+                      onChange={(e) => setGradeInput({ ...gradeInput, comment: e.target.value })}
+                      style={{ width: '100%', resize: 'vertical' }}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex-row" style={{ justifyContent: 'flex-end', gap: '0.75rem' }}>
+                  <button className="btn btn-secondary" onClick={() => setGradingSub(null)}>
+                    Annuler
+                  </button>
+                  <button className="btn btn-primary" onClick={() => submitGrade(gradingSub.id)}>
+                    Publier la note
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
     </>
   );
 }

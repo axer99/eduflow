@@ -6,9 +6,11 @@ export default function Student() {
   const [subjects, setSubjects] = useState([]);
   const [resources, setResources] = useState([]);
   const [grades, setGrades] = useState(null);
+  const [activeTab, setActiveTab] = useState('scanner'); // 'scanner' | 'assignments' | 'grades'
   const [alert, setAlert] = useState(null); // { type: 'success'|'warning'|'danger'|'info', text: '' }
   const [receipt, setReceipt] = useState(null);
   const [uploadingId, setUploadingId] = useState(null);
+  const [resourceFilter, setResourceFilter] = useState('all'); // 'all' | 'tp' | 'course'
 
   // Manual fallback inputs
   const [manualScan, setManualScan] = useState({ sessionId: '', token: '' });
@@ -66,7 +68,7 @@ export default function Student() {
     setAlert(null);
     try {
       await api('/attendance/scan', { method: 'POST', body: { sessionId, token } });
-      setAlert({ type: 'success', text: 'Présence validée avec succès pour cette séance.' });
+      setAlert({ type: 'success', text: 'Présence validée avec succès pour cette séance !' });
       if (isScanning) stopCameraScanner();
     } catch (e) {
       let message = `Erreur : ${e.message}`;
@@ -109,11 +111,11 @@ export default function Student() {
             setAlert({ type: 'warning', text: 'Format de code QR invalide.' });
           }
         },
-        () => {} // silent scan errors
+        () => {} // silent scan frame errors
       );
     } catch (err) {
       setIsScanning(false);
-      setAlert({ type: 'danger', text: `Impossible d'accéder à la caméra : ${err?.message || err}. Utilisez la saisie manuelle ci-dessous.` });
+      setAlert({ type: 'danger', text: `Accès caméra impossible : ${err?.message || err}. Utilisez la saisie manuelle ci-dessous.` });
     }
   };
 
@@ -128,194 +130,347 @@ export default function Student() {
     setIsScanning(false);
   };
 
+  const filteredResources = resources.filter((r) => {
+    if (resourceFilter === 'tp') return r.kind === 'tp';
+    if (resourceFilter === 'course') return r.kind === 'course';
+    return true;
+  });
+
+  const tpsCount = resources.filter((r) => r.kind === 'tp').length;
+
   return (
     <>
       {alert && (
-        <div className={`alert alert-${alert.type}`}>
+        <div className={`alert alert-${alert.type}`} role="status">
           <span>{alert.text}</span>
         </div>
       )}
 
-      {/* 1. Courses and TPs */}
-      <section className="card">
-        <h2>
-          <span>Mes Cours & Travaux Pratiques</span>
-          <span className="text-muted" style={{ fontSize: '0.85rem' }}>{subjects.length} matière(s)</span>
-        </h2>
-
-        {subjects.length === 0 ? (
-          <p className="text-muted">Aucune matière affectée pour le moment.</p>
-        ) : (
-          <div style={{ marginBottom: '1rem' }}>
-            <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Matières inscrites : </span>
-            <span className="text-muted">{subjects.map((s) => s.name).join(' • ')}</span>
+      {/* Student Profile & Academic Summary Banner */}
+      <div className="hero-card">
+        <div className="flex-between">
+          <div>
+            <span className="text-muted" style={{ fontWeight: 600, display: 'block', marginBottom: '0.25rem' }}>
+              ESPACE ÉTUDIANT
+            </span>
+            <div style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+              Bienvenue sur votre portail académique
+            </div>
+            <p className="text-muted" style={{ margin: '0.25rem 0 0' }}>
+              {subjects.length > 0 ? (
+                <>Inscrit en : {subjects.map((s) => s.name).join(' • ')}</>
+              ) : (
+                'Aucune matière enregistrée'
+              )}
+            </p>
           </div>
-        )}
 
-        {resources.length === 0 ? (
-          <p className="text-muted">Aucun document ou travail pratique publié.</p>
-        ) : (
-          <div className="table-responsive">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Type</th>
-                  <th>Titre</th>
-                  <th>Date limite</th>
-                  <th>Actions & Rendu</th>
-                </tr>
-              </thead>
-              <tbody>
-                {resources.map((r) => {
-                  const isLate = r.deadline && new Date() > new Date(r.deadline);
-                  return (
-                    <tr key={r.id}>
+          <div className="flex-row">
+            {grades && grades.average !== null && grades.average !== undefined ? (
+              <div className="stat-card" style={{ padding: '0.6rem 1rem', textAlign: 'center' }}>
+                <div style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--primary)' }}>
+                  {Number(grades.average).toFixed(2)} / 20
+                </div>
+                <div className="stat-label">Moyenne Générale</div>
+              </div>
+            ) : (
+              <span className="badge badge-pending">En attente d’évaluation</span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Modern Fluid Navigation Tabs */}
+      <nav className="nav-tabs" aria-label="Espaces étudiant">
+        <button
+          className={`nav-tab ${activeTab === 'scanner' ? 'active' : ''}`}
+          onClick={() => setActiveTab('scanner')}
+        >
+          <span>📸 Scanner Express (Présence)</span>
+        </button>
+
+        <button
+          className={`nav-tab ${activeTab === 'assignments' ? 'active' : ''}`}
+          onClick={() => setActiveTab('assignments')}
+        >
+          <span>📋 Mes Devoirs & TPs</span>
+          <span className="nav-tab-badge">{tpsCount}</span>
+        </button>
+
+        <button
+          className={`nav-tab ${activeTab === 'grades' ? 'active' : ''}`}
+          onClick={() => setActiveTab('grades')}
+        >
+          <span>🎓 Relevé de Notes</span>
+          {grades?.grades && (
+            <span className="nav-tab-badge">{grades.grades.length}</span>
+          )}
+        </button>
+      </nav>
+
+      {/* ========================================================= */}
+      {/* TAB 1: EXPRESS SCANNER                                   */}
+      {/* ========================================================= */}
+      {activeTab === 'scanner' && (
+        <section className="card">
+          <div style={{ textAlign: 'center', maxWidth: '520px', margin: '0 auto 1.5rem' }}>
+            <h2 style={{ border: 'none', margin: '0 0 0.5rem', justifyContent: 'center' }}>
+              Émargement par Code QR
+            </h2>
+            <p className="text-muted" style={{ margin: 0 }}>
+              Pointez la caméra de votre téléphone vers l’écran du professeur pour enregistrer votre présence immédiatement.
+            </p>
+          </div>
+
+          <div className="scanner-viewport-card" style={{ maxWidth: '420px', margin: '0 auto' }}>
+            <div
+              id="qr-reader-target"
+              style={{
+                width: '100%',
+                minHeight: isScanning ? '260px' : '0',
+                borderRadius: 'var(--radius-md)',
+                overflow: 'hidden',
+                background: isScanning ? '#000000' : 'transparent',
+              }}
+            ></div>
+
+            <div style={{ marginTop: '1.25rem' }}>
+              {!isScanning ? (
+                <button
+                  className="btn btn-primary"
+                  onClick={startCameraScanner}
+                  style={{ width: '100%', padding: '0.85rem 1.5rem', fontSize: '1rem', boxShadow: 'var(--shadow-sm)' }}
+                >
+                  📸 Activer la caméra et scanner
+                </button>
+              ) : (
+                <button className="btn btn-danger" onClick={stopCameraScanner} style={{ width: '100%', padding: '0.75rem' }}>
+                  Arrêter la caméra
+                </button>
+              )}
+            </div>
+
+            <details style={{ marginTop: '1.5rem', textAlign: 'left', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
+              <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
+                Saisie manuelle du code (secours)
+              </summary>
+              <div style={{ display: 'grid', gap: '0.5rem', marginTop: '0.75rem' }}>
+                <input
+                  placeholder="ID de la séance (ex: 8b1...)"
+                  value={manualScan.sessionId}
+                  onChange={(e) => setManualScan({ ...manualScan, sessionId: e.target.value })}
+                  style={{ width: '100%' }}
+                />
+                <input
+                  placeholder="Code jeton (token)"
+                  value={manualScan.token}
+                  onChange={(e) => setManualScan({ ...manualScan, token: e.target.value })}
+                  style={{ width: '100%' }}
+                />
+                <button
+                  className="btn btn-secondary"
+                  onClick={() => processAttendanceScan(manualScan.sessionId, manualScan.token)}
+                  style={{ width: '100%' }}
+                >
+                  Valider le jeton manuellement
+                </button>
+              </div>
+            </details>
+          </div>
+        </section>
+      )}
+
+      {/* ========================================================= */}
+      {/* TAB 2: ASSIGNMENTS & TPS                                 */}
+      {/* ========================================================= */}
+      {activeTab === 'assignments' && (
+        <section className="card">
+          <div className="flex-between" style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem', marginBottom: '1.25rem' }}>
+            <div>
+              <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Devoirs et Travaux Pratiques</h2>
+              <p className="text-muted" style={{ margin: '0.25rem 0 0' }}>
+                Téléchargez les consignes et déposez vos travaux avant la date limite.
+              </p>
+            </div>
+
+            <div className="flex-row">
+              <button
+                className={`btn ${resourceFilter === 'all' ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ minHeight: '34px', fontSize: '0.82rem' }}
+                onClick={() => setResourceFilter('all')}
+              >
+                Tous ({resources.length})
+              </button>
+              <button
+                className={`btn ${resourceFilter === 'tp' ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ minHeight: '34px', fontSize: '0.82rem' }}
+                onClick={() => setResourceFilter('tp')}
+              >
+                TPs à rendre ({tpsCount})
+              </button>
+              <button
+                className={`btn ${resourceFilter === 'course' ? 'btn-primary' : 'btn-secondary'}`}
+                style={{ minHeight: '34px', fontSize: '0.82rem' }}
+                onClick={() => setResourceFilter('course')}
+              >
+                Cours ({resources.length - tpsCount})
+              </button>
+            </div>
+          </div>
+
+          {receipt && (
+            <div className="receipt-box" style={{ marginBottom: '1.25rem' }}>
+              <div>
+                <strong>Reçu officiel de dépôt : </strong>
+                <span>{receipt.title} (v{receipt.version}) — Déposé le {new Date(receipt.submittedAt).toLocaleString('fr-FR')}</span>
+              </div>
+              <span className={`badge ${receipt.status === 'LATE' ? 'badge-late' : 'badge-ontime'}`}>
+                {receipt.status === 'LATE' ? 'En retard' : 'À temps'}
+              </span>
+            </div>
+          )}
+
+          {filteredResources.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '2.5rem', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)' }}>
+              <p className="text-muted" style={{ margin: 0 }}>
+                Aucun document ou devoir ne correspond à ce filtre.
+              </p>
+            </div>
+          ) : (
+            <div className="table-responsive">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Type</th>
+                    <th>Titre & Sujet</th>
+                    <th>Échéance</th>
+                    <th>Actions & Rendu</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredResources.map((r) => {
+                    const isLate = r.deadline && new Date() > new Date(r.deadline);
+                    return (
+                      <tr key={r.id}>
+                        <td>
+                          <span className={`badge ${r.kind === 'tp' ? 'badge-ontime' : 'badge-pending'}`}>
+                            {r.kind === 'tp' ? 'TP' : 'Cours'}
+                          </span>
+                        </td>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>{r.title}</div>
+                          <div className="text-muted" style={{ fontSize: '0.8rem' }}>
+                            Publié le {new Date(r.created_at).toLocaleDateString('fr-FR')}
+                          </div>
+                        </td>
+                        <td>
+                          {r.deadline ? (
+                            <div style={{ fontSize: '0.85rem' }}>
+                              <div>{new Date(r.deadline).toLocaleString('fr-FR')}</div>
+                              <span className={`badge ${isLate ? 'badge-late' : 'badge-ontime'}`} style={{ marginTop: '0.2rem' }}>
+                                {isLate ? 'Délai dépassé' : 'En cours'}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-muted">Sans date limite</span>
+                          )}
+                        </td>
+                        <td>
+                          <div className="flex-row">
+                            <button
+                              className="btn btn-secondary"
+                              style={{ minHeight: '34px', fontSize: '0.82rem' }}
+                              onClick={() => downloadResource(r)}
+                            >
+                              📥 Télécharger
+                            </button>
+
+                            {r.kind === 'tp' && (
+                              <label
+                                className="btn btn-primary"
+                                style={{ minHeight: '34px', fontSize: '0.82rem', cursor: 'pointer' }}
+                              >
+                                {uploadingId === r.id ? 'Dépôt en cours…' : '📤 Déposer le TP'}
+                                <input
+                                  type="file"
+                                  style={{ display: 'none' }}
+                                  disabled={uploadingId === r.id}
+                                  onChange={(e) => e.target.files[0] && handleTpSubmit(r, e.target.files[0])}
+                                />
+                              </label>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ========================================================= */}
+      {/* TAB 3: GRADES TRANSCRIPT                                 */}
+      {/* ========================================================= */}
+      {activeTab === 'grades' && (
+        <section className="card">
+          <div className="flex-between" style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem', marginBottom: '1.25rem' }}>
+            <div>
+              <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Relevé de Notes Académique</h2>
+              <p className="text-muted" style={{ margin: '0.25rem 0 0' }}>
+                Consultez vos évaluations et les appréciations détaillées données par vos enseignants.
+              </p>
+            </div>
+
+            {grades && grades.average !== null && grades.average !== undefined && (
+              <span className="badge badge-graded" style={{ fontSize: '0.95rem', padding: '0.4rem 0.85rem' }}>
+                Moyenne : {Number(grades.average).toFixed(2)} / 20
+              </span>
+            )}
+          </div>
+
+          {!grades || !grades.grades || grades.grades.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '2.5rem', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)' }}>
+              <div style={{ fontSize: '2.5rem', marginBottom: '0.75rem' }}>📝</div>
+              <h3 style={{ margin: '0 0 0.5rem' }}>Aucune note publiée</h3>
+              <p className="text-muted" style={{ margin: 0 }}>
+                Vos enseignants n’ont pas encore publié de note pour vos devoirs.
+              </p>
+            </div>
+          ) : (
+            <div className="table-responsive">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Matière / Évaluation</th>
+                    <th>Note obtenue</th>
+                    <th>Commentaire de l’enseignant</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {grades.grades.map((g) => (
+                    <tr key={g.submission_id}>
+                      <td style={{ fontWeight: 600 }}>
+                        {g.resource_title || 'Travail pratique'}
+                      </td>
                       <td>
-                        <span className={`badge ${r.kind === 'tp' ? 'badge-ontime' : 'badge-pending'}`}>
-                          {r.kind === 'tp' ? 'TP' : 'Cours'}
+                        <span className="badge badge-graded" style={{ fontSize: '0.9rem', fontWeight: 700 }}>
+                          {Number(g.value).toFixed(1)} / 20
                         </span>
                       </td>
-                      <td style={{ fontWeight: 600 }}>{r.title}</td>
-                      <td>
-                        {r.deadline ? (
-                          <div style={{ fontSize: '0.85rem' }}>
-                            <div>{new Date(r.deadline).toLocaleString('fr-FR')}</div>
-                            <span className={`badge ${isLate ? 'badge-late' : 'badge-ontime'}`} style={{ marginTop: '0.2rem' }}>
-                              {isLate ? 'Délai dépassé' : 'En cours'}
-                            </span>
-                          </div>
-                        ) : (
-                          <span className="text-muted">—</span>
-                        )}
-                      </td>
-                      <td>
-                        <div className="flex-row">
-                          <button className="btn btn-secondary" onClick={() => downloadResource(r)}>
-                            Télécharger
-                          </button>
-
-                          {r.kind === 'tp' && (
-                            <label className="btn btn-primary" style={{ cursor: 'pointer' }}>
-                              {uploadingId === r.id ? 'Dépôt…' : 'Déposer le TP'}
-                              <input
-                                type="file"
-                                style={{ display: 'none' }}
-                                disabled={uploadingId === r.id}
-                                onChange={(e) => e.target.files[0] && handleTpSubmit(r, e.target.files[0])}
-                              />
-                            </label>
-                          )}
-                        </div>
+                      <td className="text-muted" style={{ fontStyle: g.comment ? 'normal' : 'italic' }}>
+                        {g.comment ? `« ${g.comment} »` : 'Aucun commentaire renseigné'}
                       </td>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {receipt && (
-          <div className="receipt-box">
-            <div>
-              <strong>Reçu de dépôt officiel : </strong>
-              <span>{receipt.title} (v{receipt.version}) — Déposé le {new Date(receipt.submittedAt).toLocaleString('fr-FR')}</span>
+                  ))}
+                </tbody>
+              </table>
             </div>
-            <span className={`badge ${receipt.status === 'LATE' ? 'badge-late' : 'badge-ontime'}`}>
-              {receipt.status === 'LATE' ? 'En retard' : 'À temps'}
-            </span>
-          </div>
-        )}
-      </section>
-
-      {/* 2. Attendance & QR Scanner */}
-      <section className="card">
-        <h2>Validation de Présence (QR Code)</h2>
-        <p className="text-muted" style={{ margin: '0 0 1rem' }}>
-          Scannez le code QR projeté par l’enseignant en classe pour valider votre présence.
-        </p>
-
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem', margin: '1rem 0' }}>
-          <div id="qr-reader-target" style={{ width: '100%', maxWidth: '320px', minHeight: isScanning ? '250px' : '0' }}></div>
-
-          {!isScanning ? (
-            <button className="btn btn-primary" onClick={startCameraScanner} style={{ padding: '0.75rem 1.5rem' }}>
-              📷 Activer la caméra pour scanner
-            </button>
-          ) : (
-            <button className="btn btn-danger" onClick={stopCameraScanner}>
-              Arrêter le scanner
-            </button>
           )}
-        </div>
-
-        <details style={{ marginTop: '1.5rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
-          <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
-            Saisie manuelle (en cas de problème avec la caméra)
-          </summary>
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.75rem' }}>
-            <input
-              placeholder="Identifiant séance (sessionId)"
-              value={manualScan.sessionId}
-              onChange={(e) => setManualScan({ ...manualScan, sessionId: e.target.value })}
-              style={{ flex: 1, minWidth: '200px' }}
-            />
-            <input
-              placeholder="Code jeton (token)"
-              value={manualScan.token}
-              onChange={(e) => setManualScan({ ...manualScan, token: e.target.value })}
-              style={{ width: '140px' }}
-            />
-            <button
-              className="btn btn-secondary"
-              onClick={() => processAttendanceScan(manualScan.sessionId, manualScan.token)}
-            >
-              Valider manuellement
-            </button>
-          </div>
-        </details>
-      </section>
-
-      {/* 3. Grades Overview */}
-      <section className="card">
-        <h2>
-          <span>Relevé de Notes</span>
-          {grades && grades.average !== null && grades.average !== undefined && (
-            <span className="badge badge-graded" style={{ fontSize: '0.85rem' }}>
-              Moyenne : {Number(grades.average).toFixed(2)} / 20
-            </span>
-          )}
-        </h2>
-
-        {!grades || !grades.grades || grades.grades.length === 0 ? (
-          <p className="text-muted">Aucune évaluation publiée pour le moment.</p>
-        ) : (
-          <div className="table-responsive">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Matière / Évaluation</th>
-                  <th>Note</th>
-                  <th>Appréciation de l’enseignant</th>
-                </tr>
-              </thead>
-              <tbody>
-                {grades.grades.map((g) => (
-                  <tr key={g.submission_id}>
-                    <td style={{ fontWeight: 600 }}>{g.resource_title || 'Travail pratique'}</td>
-                    <td>
-                      <span className="badge badge-graded" style={{ fontSize: '0.85rem' }}>
-                        {Number(g.value).toFixed(1)} / 20
-                      </span>
-                    </td>
-                    <td className="text-muted">{g.comment || '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+        </section>
+      )}
     </>
   );
 }
