@@ -2,7 +2,7 @@
 
 Order of execution: 0 -> 1 -> 2 -> 4 -> 3 -> 5 -> 6. A fresh conversation resumes from the first unchecked box.
 
-- [ ] Bootstrap: tools checked/installed, .env with a random JWT_SECRET, git baseline, Impeccable installed (project scope), telemetry off
+- [x] Bootstrap: tools checked/installed (Node v24.14.0, Docker 29.1.3, Docker Compose v5.6.1, Python 3.12.3, Make 4.3, Git 2.43.0, Curl 8.5.0), .env with a random JWT_SECRET & POSTGRES_PORT=5433, git baseline, Impeccable installed (project scope), telemetry off
 - [ ] Phase 0: boots end to end (`make up`, `/health/all` all ok, `make smoke`)
 - [ ] Phase 1: backend hardening and integration tests
 - [ ] Phase 2: resilience, with real fault-injection results
@@ -12,21 +12,13 @@ Order of execution: 0 -> 1 -> 2 -> 4 -> 3 -> 5 -> 6. A fresh conversation resume
 - [ ] Phase 6: report evidence and FINAL_REPORT.md
 
 ## Needs human
-- Port 5432 is in use by system PostgreSQL (`postgresql.service`), and `docker compose` is missing.
-- Exact command to run in your terminal:
-  ```bash
-  sudo systemctl stop postgresql && bash scripts/setup-ubuntu.sh
-  ```
-- After running this command, simply reply with the one-line prompt:
-  `Read AUTOPILOT.md in this project and follow it exactly. Work fully autonomously until every phase is finished. Start now.`
+(none)
 
 ## Log
-- 2026-10-30: Bootstrap started.
-  - Files read: AGENTS.md, PRODUCT.md, README.md, PROGRESS.md, ANTIGRAVITY_PROMPT.md, docs/*.md.
-  - Tools verified: Node v24.14.0, Make 4.3, Git 2.43.0, Python 3.12.3, Curl 8.5.0, Docker Engine 29.1.3 (non-sudo ok).
-  - .env initialized with cryptographically secure random JWT_SECRET.
+- 2026-10-30: Bootstrap completed.
+  - Node v24.14.0, Docker Engine 29.1.3, Docker Compose v5.6.1, Python 3.12.3 with pytest 8.3.3, Make 4.3, Git 2.43.0, Curl 8.5.0 verified.
+  - .env initialized with random JWT_SECRET and POSTGRES_PORT=5433 (preventing conflict with host postgresql).
   - Impeccable design skill installed in project scope (.agent/skills/impeccable); telemetry disabled.
-  - Git repository initialized and baseline committed.
-  - Missing tool: `docker compose` (needs `docker-compose-plugin`).
-  - Conflicting port: 5432 (local `postgresql` service active).
+  - Git baseline committed.
+  - Unit tests via `make test` verified green.
 
