@@ -175,7 +175,6 @@ export default function ServiceHealthGrid({
               className="stat-card"
               style={{
                 padding: '1rem',
-                borderLeft: `4px solid ${srv.isOk ? '#0f4a3c' : '#b42318'}`,
                 display: 'flex',
                 flexDirection: 'column',
                 justifyContent: 'space-between',

@@ -45,7 +45,7 @@ export default function ErrorMessage({
         {message && <p style={{ margin: '0 0 0.35rem' }}>{message}</p>}
         {hint && (
           <p style={{ margin: '0.25rem 0 0', color: 'var(--text-secondary)', background: 'rgba(255, 255, 255, 0.6)', padding: '0.4rem 0.6rem', borderRadius: 'var(--radius-sm)' }}>
-            💡 <strong>Action recommandée :</strong> {hint}
+            <strong>Action recommandée :</strong> {hint}
           </p>
         )}
       </div>

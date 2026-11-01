@@ -569,9 +569,6 @@ export default function Student() {
                   <div
                     key={s.subjectId}
                     className="stat-card"
-                    style={{
-                      borderLeft: `4px solid ${Number(s.absentCount) > 0 ? '#b42318' : '#0f4a3c'}`,
-                    }}
                   >
                     <div className="flex-between">
                       <strong style={{ fontSize: 'var(--text-base)' }}>{s.subjectName}</strong>
