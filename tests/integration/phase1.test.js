@@ -331,6 +331,16 @@ describe('EduFlow Phase 1 Integration Tests', () => {
     const g = myGrades.data.grades.find((x) => x.submission_id === subRow.id);
     assert.ok(g, 'Grade must appear in student grades');
     assert.equal(Number(g.value), 16.5);
+    assert.ok(g.tp_average !== undefined, 'Grade must include tp_average');
+    assert.ok(myGrades.data.tpAverages, 'Must return tpAverages map');
+
+    // Student checks attendance breakdown
+    const myAtt = await api('/api/attendance/me', { token: student1.token });
+    assert.equal(myAtt.status, 200);
+    assert.ok(Array.isArray(myAtt.data.records), 'Attendance records must be an array');
+    assert.ok(Array.isArray(myAtt.data.summary), 'Attendance summary by course must be an array');
+    assert.ok(typeof myAtt.data.totalAbsences === 'number', 'totalAbsences must be a number');
+    assert.ok(typeof myAtt.data.totalSessions === 'number', 'totalSessions must be a number');
   });
 
   test('Scenario 6: Outbox row becomes SENT & Idempotent consumer', async () => {

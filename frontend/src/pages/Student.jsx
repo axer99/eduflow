@@ -6,6 +6,7 @@ export default function Student() {
   const [subjects, setSubjects] = useState([]);
   const [resources, setResources] = useState([]);
   const [grades, setGrades] = useState(null);
+  const [attendance, setAttendance] = useState(null);
   const [activeTab, setActiveTab] = useState('scanner'); // 'scanner' | 'assignments' | 'grades'
   const [alert, setAlert] = useState(null); // { type: 'success'|'warning'|'danger'|'info', text: '' }
   const [receipt, setReceipt] = useState(null);
@@ -21,6 +22,7 @@ export default function Student() {
     api('/subjects').then(setSubjects).catch(() => {});
     api('/resources').then(setResources).catch(() => {});
     api('/grades/me').then(setGrades).catch(() => {});
+    api('/attendance/me').then(setAttendance).catch(() => {});
   };
 
   useEffect(() => {
@@ -69,6 +71,7 @@ export default function Student() {
     try {
       await api('/attendance/scan', { method: 'POST', body: { sessionId, token } });
       setAlert({ type: 'success', text: 'Présence validée avec succès pour cette séance !' });
+      loadData();
       if (isScanning) stopCameraScanner();
     } catch (e) {
       let message = `Erreur : ${e.message}`;
@@ -166,6 +169,7 @@ export default function Student() {
           </div>
 
           <div className="flex-row">
+            {/* GPA Card */}
             {grades && grades.average !== null && grades.average !== undefined ? (
               <div className="stat-card" style={{ padding: '0.6rem 1rem', textAlign: 'center' }}>
                 <div style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--primary)' }}>
@@ -174,8 +178,22 @@ export default function Student() {
                 <div className="stat-label">Moyenne Générale</div>
               </div>
             ) : (
-              <span className="badge badge-pending">En attente d’évaluation</span>
+              <span className="badge badge-pending">Moyenne en attente</span>
             )}
+
+            {/* Total Absences Card */}
+            <div className="stat-card" style={{ padding: '0.6rem 1rem', textAlign: 'center' }}>
+              <div
+                style={{
+                  fontSize: '1.35rem',
+                  fontWeight: 700,
+                  color: (attendance?.totalAbsences || 0) > 0 ? '#b91c1c' : '#15803d',
+                }}
+              >
+                {attendance?.totalAbsences || 0}
+              </div>
+              <div className="stat-label">Absences au total</div>
+            </div>
           </div>
         </div>
       </div>
@@ -186,7 +204,16 @@ export default function Student() {
           className={`nav-tab ${activeTab === 'scanner' ? 'active' : ''}`}
           onClick={() => setActiveTab('scanner')}
         >
-          <span>📸 Scanner Express (Présence)</span>
+          <span>📸 Présence & Absences</span>
+          {attendance?.totalAbsences > 0 ? (
+            <span className="badge badge-absent" style={{ marginLeft: '4px', fontSize: '0.72rem' }}>
+              {attendance.totalAbsences} abs.
+            </span>
+          ) : (
+            <span className="badge badge-ontime" style={{ marginLeft: '4px', fontSize: '0.72rem' }}>
+              100%
+            </span>
+          )}
         </button>
 
         <button
@@ -201,7 +228,7 @@ export default function Student() {
           className={`nav-tab ${activeTab === 'grades' ? 'active' : ''}`}
           onClick={() => setActiveTab('grades')}
         >
-          <span>🎓 Relevé de Notes</span>
+          <span>🎓 Relevé de Notes & Moyennes</span>
           {grades?.grades && (
             <span className="nav-tab-badge">{grades.grades.length}</span>
           )}
@@ -209,79 +236,177 @@ export default function Student() {
       </nav>
 
       {/* ========================================================= */}
-      {/* TAB 1: EXPRESS SCANNER                                   */}
+      {/* TAB 1: ATTENDANCE & ABSENCES BY COURSE                   */}
       {/* ========================================================= */}
       {activeTab === 'scanner' && (
-        <section className="card">
-          <div style={{ textAlign: 'center', maxWidth: '520px', margin: '0 auto 1.5rem' }}>
-            <h2 style={{ border: 'none', margin: '0 0 0.5rem', justifyContent: 'center' }}>
-              Émargement par Code QR
-            </h2>
-            <p className="text-muted" style={{ margin: 0 }}>
-              Pointez la caméra de votre téléphone vers l’écran du professeur pour enregistrer votre présence immédiatement.
-            </p>
-          </div>
-
-          <div className="scanner-viewport-card" style={{ maxWidth: '420px', margin: '0 auto' }}>
-            <div
-              id="qr-reader-target"
-              style={{
-                width: '100%',
-                minHeight: isScanning ? '260px' : '0',
-                borderRadius: 'var(--radius-md)',
-                overflow: 'hidden',
-                background: isScanning ? '#000000' : 'transparent',
-              }}
-            ></div>
-
-            <div style={{ marginTop: '1.25rem' }}>
-              {!isScanning ? (
-                <button
-                  className="btn btn-primary"
-                  onClick={startCameraScanner}
-                  style={{ width: '100%', padding: '0.85rem 1.5rem', fontSize: '1rem', boxShadow: 'var(--shadow-sm)' }}
-                >
-                  📸 Activer la caméra et scanner
-                </button>
-              ) : (
-                <button className="btn btn-danger" onClick={stopCameraScanner} style={{ width: '100%', padding: '0.75rem' }}>
-                  Arrêter la caméra
-                </button>
-              )}
+        <div style={{ display: 'grid', gap: '1.5rem' }}>
+          {/* Section A: Live Scanner */}
+          <section className="card">
+            <div style={{ textAlign: 'center', maxWidth: '520px', margin: '0 auto 1.5rem' }}>
+              <h2 style={{ border: 'none', margin: '0 0 0.5rem', justifyContent: 'center' }}>
+                Émargement Express (Code QR)
+              </h2>
+              <p className="text-muted" style={{ margin: 0 }}>
+                Pointez la caméra de votre téléphone vers l’écran du professeur pour valider votre présence en direct.
+              </p>
             </div>
 
-            <details style={{ marginTop: '1.5rem', textAlign: 'left', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
-              <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
-                Saisie manuelle du code (secours)
-              </summary>
-              <div style={{ display: 'grid', gap: '0.5rem', marginTop: '0.75rem' }}>
-                <input
-                  placeholder="ID de la séance (ex: 8b1...)"
-                  value={manualScan.sessionId}
-                  onChange={(e) => setManualScan({ ...manualScan, sessionId: e.target.value })}
-                  style={{ width: '100%' }}
-                />
-                <input
-                  placeholder="Code jeton (token)"
-                  value={manualScan.token}
-                  onChange={(e) => setManualScan({ ...manualScan, token: e.target.value })}
-                  style={{ width: '100%' }}
-                />
-                <button
-                  className="btn btn-secondary"
-                  onClick={() => processAttendanceScan(manualScan.sessionId, manualScan.token)}
-                  style={{ width: '100%' }}
-                >
-                  Valider le jeton manuellement
-                </button>
+            <div className="scanner-viewport-card" style={{ maxWidth: '420px', margin: '0 auto' }}>
+              <div
+                id="qr-reader-target"
+                style={{
+                  width: '100%',
+                  minHeight: isScanning ? '260px' : '0',
+                  borderRadius: 'var(--radius-md)',
+                  overflow: 'hidden',
+                  background: isScanning ? '#000000' : 'transparent',
+                }}
+              ></div>
+
+              <div style={{ marginTop: '1.25rem' }}>
+                {!isScanning ? (
+                  <button
+                    className="btn btn-primary"
+                    onClick={startCameraScanner}
+                    style={{ width: '100%', padding: '0.85rem 1.5rem', fontSize: '1rem', boxShadow: 'var(--shadow-sm)' }}
+                  >
+                    📸 Activer la caméra et scanner
+                  </button>
+                ) : (
+                  <button className="btn btn-danger" onClick={stopCameraScanner} style={{ width: '100%', padding: '0.75rem' }}>
+                    Arrêter la caméra
+                  </button>
+                )}
               </div>
-            </details>
-          </div>
-        </section>
+
+              <details style={{ marginTop: '1.5rem', textAlign: 'left', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
+                <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
+                  Saisie manuelle du code (secours)
+                </summary>
+                <div style={{ display: 'grid', gap: '0.5rem', marginTop: '0.75rem' }}>
+                  <input
+                    placeholder="ID de la séance (ex: 8b1...)"
+                    value={manualScan.sessionId}
+                    onChange={(e) => setManualScan({ ...manualScan, sessionId: e.target.value })}
+                    style={{ width: '100%' }}
+                  />
+                  <input
+                    placeholder="Code jeton (token)"
+                    value={manualScan.token}
+                    onChange={(e) => setManualScan({ ...manualScan, token: e.target.value })}
+                    style={{ width: '100%' }}
+                  />
+                  <button
+                    className="btn btn-secondary"
+                    onClick={() => processAttendanceScan(manualScan.sessionId, manualScan.token)}
+                    style={{ width: '100%' }}
+                  >
+                    Valider le jeton manuellement
+                  </button>
+                </div>
+              </details>
+            </div>
+          </section>
+
+          {/* Section B: Absences Breakdown by Course */}
+          <section className="card">
+            <div className="flex-between" style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem', marginBottom: '1.25rem' }}>
+              <div>
+                <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Bilan d'Assiduité par Cours</h2>
+                <p className="text-muted" style={{ margin: '0.25rem 0 0' }}>
+                  Nombre d’absences et taux de présence officiel pour chaque matière.
+                </p>
+              </div>
+
+              <span
+                className={`badge ${(attendance?.totalAbsences || 0) > 0 ? 'badge-absent' : 'badge-ontime'}`}
+                style={{ fontSize: '0.88rem', padding: '0.4rem 0.8rem' }}
+              >
+                {attendance?.totalAbsences || 0} absence(s) au total
+              </span>
+            </div>
+
+            {!attendance?.summary || attendance.summary.length === 0 ? (
+              <p className="text-muted">Aucune séance d'émargement enregistrée pour le moment.</p>
+            ) : (
+              <div className="grid-2">
+                {attendance.summary.map((s) => {
+                  const rate = s.totalSessions > 0 ? Math.round((s.presentCount / s.totalSessions) * 100) : 100;
+                  return (
+                    <div
+                      key={s.subjectId}
+                      className="stat-card"
+                      style={{
+                        borderLeft: `4px solid ${s.absentCount > 0 ? '#b91c1c' : '#15803d'}`,
+                      }}
+                    >
+                      <div className="flex-between" style={{ marginBottom: '0.5rem' }}>
+                        <span style={{ fontWeight: 700, fontSize: '1rem', color: 'var(--text-primary)' }}>
+                          {s.subjectName}
+                        </span>
+                        <span className={`badge ${s.absentCount > 0 ? 'badge-absent' : 'badge-ontime'}`}>
+                          {s.absentCount} absence{s.absentCount > 1 ? 's' : ''}
+                        </span>
+                      </div>
+
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                        <span>Séances assistées : <strong>{s.presentCount} / {s.totalSessions}</strong></span>
+                        <span style={{ fontWeight: 600 }}>Taux : {rate}%</span>
+                      </div>
+
+                      <div className="countdown-bar-container" style={{ margin: '0.65rem 0 0', height: '5px' }}>
+                        <div
+                          className="countdown-bar"
+                          style={{
+                            width: `${rate}%`,
+                            background: rate < 80 ? '#b91c1c' : '#15803d',
+                          }}
+                        ></div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Attendance History */}
+            {attendance?.records && attendance.records.length > 0 && (
+              <details style={{ marginTop: '1.5rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
+                <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
+                  Consulter l'historique détaillé des séances ({attendance.records.length})
+                </summary>
+                <div className="table-responsive" style={{ marginTop: '0.75rem' }}>
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Matière</th>
+                        <th>Date de la séance</th>
+                        <th>Statut</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {attendance.records.map((r) => (
+                        <tr key={r.session_id}>
+                          <td style={{ fontWeight: 600 }}>{r.subject_name}</td>
+                          <td>{new Date(r.opened_at || r.scanned_at).toLocaleString('fr-FR')}</td>
+                          <td>
+                            <span className={`badge ${r.status === 'present' ? 'badge-ontime' : 'badge-absent'}`}>
+                              {r.status === 'present' ? 'Présent' : 'Absent'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            )}
+          </section>
+        </div>
       )}
 
       {/* ========================================================= */}
-      {/* TAB 2: ASSIGNMENTS & TPS                                 */}
+      {/* TAB 2: ASSIGNMENTS & TPS (WITH CLASS AVERAGE)            */}
       {/* ========================================================= */}
       {activeTab === 'assignments' && (
         <section className="card">
@@ -289,7 +414,7 @@ export default function Student() {
             <div>
               <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Devoirs et Travaux Pratiques</h2>
               <p className="text-muted" style={{ margin: '0.25rem 0 0' }}>
-                Téléchargez les consignes et déposez vos travaux avant la date limite.
+                Téléchargez les consignes, observez la moyenne de la classe et déposez vos travaux.
               </p>
             </div>
 
@@ -343,6 +468,7 @@ export default function Student() {
                   <tr>
                     <th>Type</th>
                     <th>Titre & Sujet</th>
+                    <th>Moyenne Classe (TP)</th>
                     <th>Échéance</th>
                     <th>Actions & Rendu</th>
                   </tr>
@@ -350,6 +476,8 @@ export default function Student() {
                 <tbody>
                   {filteredResources.map((r) => {
                     const isLate = r.deadline && new Date() > new Date(r.deadline);
+                    const tpAvgInfo = grades?.tpAverages && grades.tpAverages[r.id];
+
                     return (
                       <tr key={r.id}>
                         <td>
@@ -362,6 +490,26 @@ export default function Student() {
                           <div className="text-muted" style={{ fontSize: '0.8rem' }}>
                             Publié le {new Date(r.created_at).toLocaleDateString('fr-FR')}
                           </div>
+                        </td>
+                        <td>
+                          {r.kind === 'tp' ? (
+                            tpAvgInfo ? (
+                              <div>
+                                <span className="badge badge-graded" style={{ fontSize: '0.82rem', fontWeight: 700 }}>
+                                  {Number(tpAvgInfo.average).toFixed(1)} / 20
+                                </span>
+                                <div className="text-muted" style={{ fontSize: '0.75rem', marginTop: '0.2rem' }}>
+                                  {tpAvgInfo.count} copie{tpAvgInfo.count > 1 ? 's' : ''} notée{tpAvgInfo.count > 1 ? 's' : ''}
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="text-muted" style={{ fontSize: '0.82rem' }}>
+                                En attente de correction
+                              </span>
+                            )
+                          ) : (
+                            <span className="text-muted">—</span>
+                          )}
                         </td>
                         <td>
                           {r.deadline ? (
@@ -412,21 +560,21 @@ export default function Student() {
       )}
 
       {/* ========================================================= */}
-      {/* TAB 3: GRADES TRANSCRIPT                                 */}
+      {/* TAB 3: GRADES TRANSCRIPT (WITH CLASS TP AVERAGE)         */}
       {/* ========================================================= */}
       {activeTab === 'grades' && (
         <section className="card">
           <div className="flex-between" style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem', marginBottom: '1.25rem' }}>
             <div>
-              <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Relevé de Notes Académique</h2>
+              <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Relevé de Notes & Moyennes de TP</h2>
               <p className="text-muted" style={{ margin: '0.25rem 0 0' }}>
-                Consultez vos évaluations et les appréciations détaillées données par vos enseignants.
+                Comparez vos résultats avec la moyenne de chaque TP et consultez les remarques de l’enseignant.
               </p>
             </div>
 
             {grades && grades.average !== null && grades.average !== undefined && (
               <span className="badge badge-graded" style={{ fontSize: '0.95rem', padding: '0.4rem 0.85rem' }}>
-                Moyenne : {Number(grades.average).toFixed(2)} / 20
+                Moyenne Générale : {Number(grades.average).toFixed(2)} / 20
               </span>
             )}
           </div>
@@ -445,26 +593,56 @@ export default function Student() {
                 <thead>
                   <tr>
                     <th>Matière / Évaluation</th>
-                    <th>Note obtenue</th>
+                    <th>Ma Note</th>
+                    <th>Moyenne du TP (Classe)</th>
+                    <th>Comparaison</th>
                     <th>Commentaire de l’enseignant</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {grades.grades.map((g) => (
-                    <tr key={g.submission_id}>
-                      <td style={{ fontWeight: 600 }}>
-                        {g.resource_title || 'Travail pratique'}
-                      </td>
-                      <td>
-                        <span className="badge badge-graded" style={{ fontSize: '0.9rem', fontWeight: 700 }}>
-                          {Number(g.value).toFixed(1)} / 20
-                        </span>
-                      </td>
-                      <td className="text-muted" style={{ fontStyle: g.comment ? 'normal' : 'italic' }}>
-                        {g.comment ? `« ${g.comment} »` : 'Aucun commentaire renseigné'}
-                      </td>
-                    </tr>
-                  ))}
+                  {grades.grades.map((g) => {
+                    const matchedRes = resources.find((res) => res.id === g.resource_id);
+                    const title = matchedRes ? matchedRes.title : (g.resource_title || 'Travail pratique');
+                    const diff = g.tp_average !== null && g.tp_average !== undefined ? Number(g.value) - Number(g.tp_average) : null;
+
+                    return (
+                      <tr key={g.submission_id}>
+                        <td style={{ fontWeight: 600 }}>{title}</td>
+                        <td>
+                          <span className="badge badge-graded" style={{ fontSize: '0.92rem', fontWeight: 700 }}>
+                            {Number(g.value).toFixed(1)} / 20
+                          </span>
+                        </td>
+                        <td>
+                          {g.tp_average !== null && g.tp_average !== undefined ? (
+                            <div>
+                              <span style={{ fontWeight: 600 }}>{Number(g.tp_average).toFixed(1)} / 20</span>
+                              <div className="text-muted" style={{ fontSize: '0.75rem' }}>
+                                ({g.tp_count || 1} noté{g.tp_count > 1 ? 's' : ''})
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-muted">—</span>
+                          )}
+                        </td>
+                        <td>
+                          {diff !== null ? (
+                            <span
+                              className={`badge ${diff >= 0 ? 'badge-ontime' : 'badge-late'}`}
+                              style={{ fontSize: '0.8rem' }}
+                            >
+                              {diff >= 0 ? `+${diff.toFixed(1)}` : diff.toFixed(1)} pts
+                            </span>
+                          ) : (
+                            <span className="text-muted">—</span>
+                          )}
+                        </td>
+                        <td className="text-muted" style={{ fontStyle: g.comment ? 'normal' : 'italic' }}>
+                          {g.comment ? `« ${g.comment} »` : 'Aucun commentaire renseigné'}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

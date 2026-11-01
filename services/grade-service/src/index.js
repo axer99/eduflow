@@ -29,9 +29,44 @@ async function setup({ app, db, broker, jwtSecret }) {
     res.json(out);
   });
   app.get('/api/grades/me', auth, requireRole('student'), async (req, res) => {
-    const { rows } = await db.query('SELECT submission_id, resource_id, value, comment, published_at FROM grades WHERE student_id = $1 ORDER BY published_at DESC', [req.user.sub]);
+    const { rows } = await db.query(`
+      SELECT 
+        g.submission_id, 
+        g.resource_id, 
+        g.value, 
+        g.comment, 
+        g.published_at,
+        tp_stat.tp_average,
+        tp_stat.tp_count
+      FROM grades g
+      LEFT JOIN (
+        SELECT resource_id, ROUND(AVG(value)::numeric, 2) AS tp_average, COUNT(*) AS tp_count
+        FROM grades
+        GROUP BY resource_id
+      ) tp_stat ON tp_stat.resource_id = g.resource_id
+      WHERE g.student_id = $1 
+      ORDER BY g.published_at DESC
+    `, [req.user.sub]);
+
+    const { rows: allTpAverages } = await db.query(`
+      SELECT resource_id, ROUND(AVG(value)::numeric, 2) AS tp_average, COUNT(*) AS tp_count
+      FROM grades
+      GROUP BY resource_id
+    `);
+
     const average = rows.length ? rows.reduce((a, r) => a + Number(r.value), 0) / rows.length : null;
-    res.json({ grades: rows, average });
+    res.json({
+      grades: rows.map((r) => ({
+        ...r,
+        value: Number(r.value),
+        tp_average: r.tp_average !== null && r.tp_average !== undefined ? Number(r.tp_average) : null,
+        tp_count: r.tp_count !== null && r.tp_count !== undefined ? Number(r.tp_count) : 0,
+      })),
+      average: average !== null ? Math.round(average * 100) / 100 : null,
+      tpAverages: Object.fromEntries(
+        allTpAverages.map((t) => [t.resource_id, { average: Number(t.tp_average), count: Number(t.tp_count) }])
+      ),
+    });
   });
   app.get('/api/grades', auth, requireRole('teacher', 'admin'), async (req, res) => {
     const { resourceId } = z.object({ resourceId: z.string().uuid() }).parse(req.query);

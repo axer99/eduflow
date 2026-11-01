@@ -26,14 +26,15 @@ Documentation: Interactive Swagger UI available at `/docs` (OpenAPI 3.0 specific
 | GET | /api/attendance/sessions/:id/qr | teacher | `{ token, expiresIn }` (shared token, TTL 30 s) |
 | POST | /api/attendance/scan | student | `{ sessionId, token }`; 410 expired, 409 duplicate, 403 not enrolled |
 | POST | /api/attendance/sessions/:id/close | teacher | marks absent + `attendance.absent` events |
-| GET | /api/attendance/me | student | |
+| GET | /api/attendance/me | student | `{ records[], summary[{ subjectId, subjectName, totalSessions, presentCount, absentCount }], totalAbsences, totalSessions }` |
 | POST | /api/submissions/upload-url | student | `{ resourceId, fileName, size }` |
 | POST | /api/submissions | student | confirm: `{ resourceId, fileKey, fileName }` -> receipt `{ submissionId, version, status, submittedAt }` |
 | GET | /api/submissions?resourceId= | teacher, admin | `{ submitted[], missing[] }` |
 | GET | /api/submissions/mine | student | |
 | GET | /api/submissions/:id/download[?version=] | owner, teacher, admin | |
 | PUT | /api/grades/:submissionId | teacher (owner of the TP) | `{ value 0..20, comment? }` |
-| GET | /api/grades/me / GET /api/grades?resourceId= | student / teacher, admin | |
+| GET | /api/grades/me | student | `{ grades[{ submission_id, resource_id, value, comment, tp_average, tp_count }], average, tpAverages }` |
+| GET | /api/grades?resourceId= | teacher, admin | paginated list of grades for a TP |
 | GET | /api/notifications, POST /api/notifications/:id/read | any | + Socket.IO `notification` event (`auth: { token }`) |
 | GET | /api/risk/students/:id | staff or the student | `{ score, level, reasons }` |
 | GET | /api/risk/groups/:id | teacher, admin | ranked list |

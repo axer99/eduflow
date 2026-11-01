@@ -102,13 +102,59 @@ async function setup({ app, db, broker, jwtSecret, log }) {
     res.json(rows);
   });
   app.get('/api/attendance/me', auth, requireRole('student'), async (req, res) => {
-    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 200);
     const page = Math.max(Number(req.query.page) || 1, 1);
     const offset = Math.max(Number(req.query.offset) || (page - 1) * limit, 0);
-    const { rows } = await db.query('SELECT a.session_id, s.subject_id, a.status, a.scanned_at FROM attendance a JOIN sessions s ON s.id = a.session_id WHERE a.student_id = $1 ORDER BY a.scanned_at DESC LIMIT $2 OFFSET $3', [req.user.sub, limit, offset]);
+
+    const { rows: records } = await db.query(`
+      SELECT 
+        a.session_id, 
+        s.subject_id, 
+        COALESCE(sub.name, 'Matière') AS subject_name,
+        a.status, 
+        a.scanned_at,
+        s.opened_at,
+        s.closed_at
+      FROM attendance a 
+      JOIN sessions s ON s.id = a.session_id 
+      LEFT JOIN subjects sub ON sub.id = s.subject_id
+      WHERE a.student_id = $1 
+      ORDER BY COALESCE(s.opened_at, a.scanned_at) DESC 
+      LIMIT $2 OFFSET $3
+    `, [req.user.sub, limit, offset]);
+
+    const { rows: summary } = await db.query(`
+      SELECT 
+        r.subject_id,
+        COALESCE(sub.name, 'Matière') AS subject_name,
+        COUNT(a.session_id) AS total_sessions,
+        COUNT(a.session_id) FILTER (WHERE a.status = 'present') AS present_count,
+        COUNT(a.session_id) FILTER (WHERE a.status = 'absent') AS absent_count
+      FROM (SELECT DISTINCT subject_id, student_id FROM rosters WHERE student_id = $1) r
+      LEFT JOIN subjects sub ON sub.id = r.subject_id
+      LEFT JOIN sessions s ON s.subject_id = r.subject_id
+      LEFT JOIN attendance a ON a.session_id = s.id AND a.student_id = r.student_id
+      GROUP BY r.subject_id, sub.name
+      ORDER BY sub.name ASC
+    `, [req.user.sub]);
+
+    const totalAbsences = summary.reduce((acc, s) => acc + Number(s.absent_count), 0);
+    const totalSessions = summary.reduce((acc, s) => acc + Number(s.total_sessions), 0);
+
     res.setHeader('X-Page', page);
     res.setHeader('X-Limit', limit);
-    res.json(rows);
+    res.json({
+      records,
+      summary: summary.map((s) => ({
+        subjectId: s.subject_id,
+        subjectName: s.subject_name,
+        totalSessions: Number(s.total_sessions),
+        presentCount: Number(s.present_count),
+        absentCount: Number(s.absent_count),
+      })),
+      totalAbsences,
+      totalSessions,
+    });
   });
 }
 if (require.main === module) runService({ name: 'attendance-service', port: Number(opt('PORT', 3004)), sqlFiles: [ROSTER_SQL, path.join(__dirname, '..', 'sql', 'init.sql')], setup });
