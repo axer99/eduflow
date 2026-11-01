@@ -1,11 +1,32 @@
 import { useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api, uploadFile } from '../api.js';
+import Button from '../components/Button.jsx';
+import StatusPill from '../components/StatusPill.jsx';
+import EmptyState from '../components/EmptyState.jsx';
+import ProjectorFullscreen from '../components/teacher/ProjectorFullscreen.jsx';
+import SubmissionsTable from '../components/teacher/SubmissionsTable.jsx';
+import {
+  QrIcon,
+  BookOpenIcon,
+  ClipboardCheckIcon,
+  FileTextIcon,
+  ScaleIcon,
+  GraduationCapIcon,
+  DownloadIcon,
+  UploadIcon,
+  AlertTriangleIcon,
+  CheckIcon,
+  XCircleIcon,
+  UsersIcon,
+  ClockIcon,
+} from '../components/Icons.jsx';
 
 export default function Teacher() {
   const [subjects, setSubjects] = useState([]);
   const [subjectId, setSubjectId] = useState('');
-  const [activeTab, setActiveTab] = useState('attendance'); // 'attendance' | 'resources' | 'grading'
+  // Active Tab: 'attendance' | 'resources' | 'grading' | 'justifications' | 'appeals' | 'pv'
+  const [activeTab, setActiveTab] = useState('attendance');
   const [resources, setResources] = useState([]);
   const [form, setForm] = useState({ kind: 'tp', title: '', deadline: '' });
   const [publishing, setPublishing] = useState(false);
@@ -13,16 +34,41 @@ export default function Teacher() {
   // Attendance session & live projection
   const [session, setSession] = useState(null);
   const [qr, setQr] = useState(null);
-  const [countdown, setCountdown] = useState(30);
+  const [countdown, setCountdown] = useState(15);
+  const [sessionRoster, setSessionRoster] = useState([]);
+  const [isProjectorFullscreen, setIsProjectorFullscreen] = useState(false);
 
   // Submissions review & grading
   const [selectedTp, setSelectedTp] = useState(null);
   const [submissionsData, setSubmissionsData] = useState(null);
   const [studentRisks, setStudentRisks] = useState({});
-  const [gradingSub, setGradingSub] = useState(null); // full sub object or null
-  const [gradeInput, setGradeInput] = useState({ value: '', comment: '' });
+  const [gradingSub, setGradingSub] = useState(null);
+  const [rubric, setRubric] = useState({ architecture: 4, codeQuality: 8, tests: 4 });
+  const [gradeInput, setGradeInput] = useState({ sessionType: 'PRINCIPALE', comment: '' });
 
-  const [alert, setAlert] = useState(null); // { type: 'success'|'danger'|'warning'|'info', text: '' }
+  // Plagiarism / Similarity
+  const [similarityData, setSimilarityData] = useState(null);
+  const [loadingSimilarity, setLoadingSimilarity] = useState(false);
+
+  // Absence Justifications & Grade Appeals
+  const [justifications, setJustifications] = useState([]);
+  const [appeals, setAppeals] = useState([]);
+  const [appealReviewModal, setAppealReviewModal] = useState(null);
+  const [appealReviewForm, setAppealReviewForm] = useState({ status: 'ACCEPTED', reviewerNote: '', newGrade: '' });
+
+  // At-Risk 1-Click Intervention Modal
+  const [interventionModal, setInterventionModal] = useState(null);
+  const [interventionForm, setInterventionForm] = useState({ type: 'WARNING', message: '' });
+
+  // Deliberation PV
+  const [pvData, setPvData] = useState(null);
+  const [loadingPv, setLoadingPv] = useState(false);
+
+  // CSV Import Modal
+  const [showCsvModal, setShowCsvModal] = useState(false);
+  const [csvText, setCsvText] = useState('');
+
+  const [alert, setAlert] = useState(null);
 
   // Load teacher subjects on mount
   useEffect(() => {
@@ -34,30 +80,55 @@ export default function Teacher() {
       .catch((e) => setAlert({ type: 'danger', text: `Erreur de chargement : ${e.message}` }));
   }, []);
 
-  // Reload resources and active session when active subject changes
-  useEffect(() => {
-    if (subjectId) {
-      api(`/resources?subjectId=${subjectId}`)
-        .then((res) => {
-          setResources(res);
-          const tps = res.filter((r) => r.kind === 'tp');
-          if (tps.length > 0 && (!selectedTp || selectedTp.subject_id !== subjectId)) {
-            viewSubmissions(tps[0]);
-          }
-        })
-        .catch(() => setResources([]));
+  const loadSubjectData = () => {
+    if (!subjectId) return;
+    api(`/resources?subjectId=${subjectId}`)
+      .then((res) => {
+        setResources(res);
+        const tps = res.filter((r) => r.kind === 'tp');
+        if (tps.length > 0 && (!selectedTp || selectedTp.subject_id !== subjectId)) {
+          viewSubmissions(tps[0]);
+        }
+      })
+      .catch(() => setResources([]));
 
-      api(`/attendance/sessions/active?subjectId=${subjectId}`)
-        .then(setSession)
-        .catch(() => setSession(null));
-    }
+    api(`/attendance/sessions/active?subjectId=${subjectId}`)
+      .then((s) => {
+        setSession(s);
+        if (s) loadSessionRoster(s.id);
+      })
+      .catch(() => {
+        setSession(null);
+        setSessionRoster([]);
+      });
+
+    api(`/attendance/justifications?subjectId=${subjectId}`)
+      .then(setJustifications)
+      .catch(() => setJustifications([]));
+
+    api(`/grades/appeals?subjectId=${subjectId}`)
+      .then(setAppeals)
+      .catch(() => setAppeals([]));
+  };
+
+  useEffect(() => {
+    loadSubjectData();
   }, [subjectId]);
 
-  // Live QR refresh and 30s countdown loop
+  const loadSessionRoster = async (sessionId) => {
+    try {
+      const data = await api(`/attendance/sessions/${sessionId}`);
+      if (data && data.roster) {
+        setSessionRoster(data.roster);
+      }
+    } catch {}
+  };
+
+  // Dynamic QR polling (TTL 15s)
   useEffect(() => {
     if (!session) {
       setQr(null);
-      return undefined;
+      return;
     }
 
     let intervalId;
@@ -67,17 +138,18 @@ export default function Teacher() {
       try {
         const data = await api(`/attendance/sessions/${session.id}/qr`);
         setQr(data);
-        setCountdown(data.expiresIn || 30);
+        setCountdown(data.expiresIn || 15);
+        loadSessionRoster(session.id);
       } catch (e) {
         setAlert({ type: 'warning', text: `Erreur rafraîchissement QR : ${e.message}` });
       }
     };
 
     fetchToken();
-    intervalId = setInterval(fetchToken, 20000); // refresh every 20s before Redis TTL (30s) expires
+    intervalId = setInterval(fetchToken, 12000);
 
     timerId = setInterval(() => {
-      setCountdown((prev) => (prev > 1 ? prev - 1 : 30));
+      setCountdown((prev) => (prev > 1 ? prev - 1 : 15));
     }, 1000);
 
     return () => {
@@ -85,6 +157,19 @@ export default function Teacher() {
       clearInterval(timerId);
     };
   }, [session]);
+
+  const handleManualOverride = async (sessionId, stId, status) => {
+    try {
+      await api(`/attendance/sessions/${sessionId}/override`, {
+        method: 'PUT',
+        body: { studentId: stId, status },
+      });
+      setAlert({ type: 'success', text: `Statut de présence mis à jour : ${status.toUpperCase()}` });
+      loadSessionRoster(sessionId);
+    } catch (e) {
+      setAlert({ type: 'danger', text: `Erreur d'ajustement : ${e.message}` });
+    }
+  };
 
   const handlePublish = async (file) => {
     if (!file || !form.title.trim()) {
@@ -121,13 +206,15 @@ export default function Teacher() {
     try {
       const s = await api('/attendance/sessions', { method: 'POST', body: { subjectId } });
       setSession(s);
-      setAlert({ type: 'success', text: 'Séance de cours ouverte. Le code QR est projeté.' });
+      loadSessionRoster(s.id);
+      setAlert({ type: 'success', text: 'Séance de cours ouverte. Code QR dynamique actif (rotation 15s).' });
     } catch (e) {
       if (e.message && e.message.includes('session_already_open')) {
         try {
           const active = await api(`/attendance/sessions/active?subjectId=${subjectId}`);
           setSession(active);
-          setAlert({ type: 'info', text: 'Séance en cours reprise. Le code QR est synchronisé.' });
+          loadSessionRoster(active.id);
+          setAlert({ type: 'info', text: 'Séance en cours reprise. Code QR synchronisé.' });
           return;
         } catch {}
       }
@@ -146,6 +233,8 @@ export default function Teacher() {
       });
       setSession(null);
       setQr(null);
+      setSessionRoster([]);
+      setIsProjectorFullscreen(false);
     } catch (e) {
       setAlert({ type: 'danger', text: `Erreur lors de la clôture : ${e.message}` });
     }
@@ -154,12 +243,12 @@ export default function Teacher() {
   const viewSubmissions = async (tp) => {
     setSelectedTp(tp);
     setSubmissionsData(null);
+    setSimilarityData(null);
     setAlert(null);
     try {
       const data = await api(`/submissions?resourceId=${tp.id}`);
       setSubmissionsData(data);
 
-      // Fetch risk scores for all submitting students
       const risks = {};
       await Promise.all(
         data.submitted.map(async (s) => {
@@ -175,6 +264,20 @@ export default function Teacher() {
     }
   };
 
+  const runSimilarityCheck = async () => {
+    if (!selectedTp) return;
+    setLoadingSimilarity(true);
+    try {
+      const data = await api(`/submissions/similarity?resourceId=${selectedTp.id}`);
+      setSimilarityData(data);
+      setAlert({ type: 'info', text: `Analyse de similarité terminée sur ${data.totalSubmissions} rendus.` });
+    } catch (e) {
+      setAlert({ type: 'danger', text: `Erreur similarité : ${e.message}` });
+    } finally {
+      setLoadingSimilarity(false);
+    }
+  };
+
   const downloadSubmission = async (subId) => {
     try {
       const { url } = await api(`/submissions/${subId}/download`);
@@ -184,24 +287,138 @@ export default function Teacher() {
     }
   };
 
-  const submitGrade = async (submissionId) => {
-    const val = parseFloat(gradeInput.value);
-    if (isNaN(val) || val < 0 || val > 20) {
-      setAlert({ type: 'warning', text: 'La note doit être un nombre compris entre 0 et 20.' });
-      return;
+  const batchDownload = async () => {
+    if (!selectedTp) return;
+    try {
+      const data = await api(`/submissions/batch?resourceId=${selectedTp.id}`);
+      if (data.submissions?.length === 0) {
+        setAlert({ type: 'warning', text: 'Aucune soumission déposée pour ce TP.' });
+        return;
+      }
+      data.submissions.forEach((s) => {
+        if (s.downloadUrl) window.open(s.downloadUrl, '_blank');
+      });
+    } catch (e) {
+      setAlert({ type: 'danger', text: `Échec du téléchargement groupé : ${e.message}` });
     }
+  };
+
+  const submitGrade = async (submissionId) => {
+    const total = Number(rubric.architecture) + Number(rubric.codeQuality) + Number(rubric.tests);
     setAlert(null);
     try {
-      await api(`/grades/${submissionId}`, {
-        method: 'PUT',
-        body: { value: val, comment: gradeInput.comment || undefined },
+      await api('/grades', {
+        method: 'POST',
+        body: {
+          submissionId,
+          value: total,
+          sessionType: gradeInput.sessionType,
+          comment: gradeInput.comment || undefined,
+        },
       });
-      setAlert({ type: 'success', text: `Note de ${val}/20 enregistrée et publiée avec succès.` });
+      setAlert({ type: 'success', text: `Note de ${total}/20 enregistrée et publiée avec succès.` });
       setGradingSub(null);
-      setGradeInput({ value: '', comment: '' });
       if (selectedTp) viewSubmissions(selectedTp);
     } catch (e) {
-      setAlert({ type: 'danger', text: `Erreur d'enregistrement : ${e.message}` });
+      setAlert({ type: 'danger', text: `Erreur enregistrement note : ${e.message}` });
+    }
+  };
+
+  const handleReviewJustification = async (justificationId, decision) => {
+    try {
+      await api(`/attendance/justifications/${justificationId}`, {
+        method: 'PUT',
+        body: { status: decision },
+      });
+      setAlert({
+        type: 'success',
+        text: `Justification ${decision === 'APPROVED' ? 'acceptée (absence excusée)' : 'rejetée'}.`,
+      });
+      loadSubjectData();
+    } catch (e) {
+      setAlert({ type: 'danger', text: `Erreur traitement justification : ${e.message}` });
+    }
+  };
+
+  const handleResolveAppeal = async (e) => {
+    e.preventDefault();
+    if (!appealReviewModal) return;
+    try {
+      await api(`/grades/appeals/${appealReviewModal.id}`, {
+        method: 'PUT',
+        body: {
+          status: appealReviewForm.status,
+          reviewerNote: appealReviewForm.reviewerNote || undefined,
+          newGrade: appealReviewForm.status === 'ACCEPTED' ? Number(appealReviewForm.newGrade) : undefined,
+        },
+      });
+      setAlert({ type: 'success', text: 'Recours résolu avec succès.' });
+      setAppealReviewModal(null);
+      loadSubjectData();
+    } catch (err) {
+      setAlert({ type: 'danger', text: `Erreur résolution recours : ${err.message}` });
+    }
+  };
+
+  const handleSendIntervention = async (e) => {
+    e.preventDefault();
+    if (!interventionModal || !interventionForm.message.trim()) return;
+    try {
+      await api('/risk/interventions', {
+        method: 'POST',
+        body: {
+          studentId: interventionModal.studentId,
+          subjectId,
+          type: interventionForm.type,
+          message: interventionForm.message,
+        },
+      });
+      setAlert({ type: 'success', text: `Intervention envoyée à l'étudiant ${interventionModal.studentName}.` });
+      setInterventionModal(null);
+      setInterventionForm({ type: 'WARNING', message: '' });
+    } catch (err) {
+      setAlert({ type: 'danger', text: `Erreur envoi intervention : ${err.message}` });
+    }
+  };
+
+  const loadPv = async () => {
+    if (!subjectId) return;
+    setLoadingPv(true);
+    try {
+      const data = await api(`/grades/pv?subjectId=${subjectId}`);
+      setPvData(data);
+    } catch (e) {
+      setAlert({ type: 'danger', text: `Erreur calcul PV : ${e.message}` });
+    } finally {
+      setLoadingPv(false);
+    }
+  };
+
+  const handleImportCsv = async (e) => {
+    e.preventDefault();
+    if (!csvText.trim()) return;
+    try {
+      const rows = csvText
+        .split('\n')
+        .map((r) => r.trim())
+        .filter(Boolean);
+
+      const grades = rows.map((r) => {
+        const [studentId, value, comment] = r.split(',').map((c) => c.trim());
+        return { studentId, value: Number(value), comment };
+      });
+
+      const res = await api('/grades/import', {
+        method: 'POST',
+        body: { subjectId, grades },
+      });
+
+      setAlert({ type: 'success', text: `${res.importedCount || grades.length} note(s) importée(s) avec succès !` });
+      setShowCsvModal(false);
+      setCsvText('');
+      loadSubjectData();
+    } catch (err) {
+      setAlert({ type: 'danger', text: `Erreur import CSV : ${err.message}` });
     }
   };
 
@@ -209,12 +426,13 @@ export default function Teacher() {
     const d = new Date();
     d.setDate(d.getDate() + days);
     d.setHours(23, 59, 0, 0);
-    const pad = (n) => String(n).padStart(2, '0');
-    const str = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-    setForm({ ...form, deadline: str });
+    const iso = d.toISOString().slice(0, 16);
+    setForm({ ...form, deadline: iso });
   };
 
+  const currentSubject = subjects.find((s) => s.id === subjectId);
   const tpsList = resources.filter((r) => r.kind === 'tp');
+  const presentStudentsCount = sessionRoster.filter((r) => r.status === 'present').length;
 
   return (
     <>
@@ -224,162 +442,308 @@ export default function Teacher() {
         </div>
       )}
 
-      {/* Top Banner: Active Subject & Class Status */}
-      <div className="hero-card">
+      {/* Top Academic Selector Bar */}
+      <div className="card" style={{ marginBottom: '1.25rem', padding: '1rem 1.25rem' }}>
         <div className="flex-between">
           <div>
-            <span className="text-muted" style={{ fontWeight: 600, display: 'block', marginBottom: '0.25rem' }}>
-              CLASSE & MATIÈRE ACTIVE
-            </span>
-            <div className="flex-row">
-              <select
-                value={subjectId}
-                onChange={(e) => setSubjectId(e.target.value)}
-                style={{ fontWeight: 600, minWidth: '280px', fontSize: '1.05rem', padding: '0.65rem 1rem' }}
-              >
-                {subjects.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
+            <div style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-primary)' }}>
+              Espace Pédagogique & Enseignement
             </div>
+            <p className="text-muted" style={{ margin: '0.2rem 0 0' }}>
+              ISLAIB Béja — Gestion des séances, travaux pratiques et délibérations LMD.
+            </p>
           </div>
 
           <div className="flex-row">
-            {session ? (
-              <span className="projector-status-pill">
-                <span className="pulse-dot"></span>
-                Séance de présence active
-              </span>
-            ) : (
-              <span className="badge badge-pending" style={{ padding: '0.5rem 0.85rem' }}>
-                Aucune séance en cours
-              </span>
-            )}
+            <label htmlFor="teacher-subject-select" className="text-muted" style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>
+              Matière active :
+            </label>
+            <select
+              id="teacher-subject-select"
+              value={subjectId}
+              onChange={(e) => setSubjectId(e.target.value)}
+              style={{ fontWeight: 600, minWidth: '240px' }}
+            >
+              {subjects.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
           </div>
         </div>
       </div>
 
-      {/* Main Tabbed Navigation */}
+      {/* Shortened Tabbed Navigation */}
       <nav className="nav-tabs" aria-label="Espaces enseignant">
         <button
+          type="button"
           className={`nav-tab ${activeTab === 'attendance' ? 'active' : ''}`}
           onClick={() => setActiveTab('attendance')}
         >
-          <span>🎯 Séance & QR Projecteur</span>
-          {session && <span className="pulse-dot" style={{ marginLeft: '4px' }}></span>}
+          <QrIcon size={16} aria-hidden="true" />
+          <span>Séance</span>
+          {session && <span className="live-dot" style={{ marginLeft: '4px', width: '8px', height: '8px' }} />}
         </button>
 
         <button
+          type="button"
           className={`nav-tab ${activeTab === 'resources' ? 'active' : ''}`}
           onClick={() => setActiveTab('resources')}
         >
-          <span>📚 Documents & TPs</span>
+          <BookOpenIcon size={16} aria-hidden="true" />
+          <span>Documents</span>
           <span className="nav-tab-badge">{resources.length}</span>
         </button>
 
         <button
+          type="button"
           className={`nav-tab ${activeTab === 'grading' ? 'active' : ''}`}
           onClick={() => setActiveTab('grading')}
         >
-          <span>📝 Pupitre de Notation & Risques</span>
+          <ClipboardCheckIcon size={16} aria-hidden="true" />
+          <span>Pupitre</span>
           <span className="nav-tab-badge">{tpsList.length}</span>
+        </button>
+
+        <button
+          type="button"
+          className={`nav-tab ${activeTab === 'justifications' ? 'active' : ''}`}
+          onClick={() => setActiveTab('justifications')}
+        >
+          <FileTextIcon size={16} aria-hidden="true" />
+          <span>Justifications</span>
+          {justifications.filter((j) => j.status === 'PENDING').length > 0 && (
+            <span className="badge badge-pending" style={{ marginLeft: '4px', fontSize: '0.72rem' }}>
+              {justifications.filter((j) => j.status === 'PENDING').length}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          className={`nav-tab ${activeTab === 'appeals' ? 'active' : ''}`}
+          onClick={() => setActiveTab('appeals')}
+        >
+          <ScaleIcon size={16} aria-hidden="true" />
+          <span>Recours</span>
+          {appeals.filter((a) => a.status === 'PENDING').length > 0 && (
+            <span className="badge badge-pending" style={{ marginLeft: '4px', fontSize: '0.72rem' }}>
+              {appeals.filter((a) => a.status === 'PENDING').length}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          className={`nav-tab ${activeTab === 'pv' ? 'active' : ''}`}
+          onClick={() => {
+            setActiveTab('pv');
+            loadPv();
+          }}
+        >
+          <GraduationCapIcon size={16} aria-hidden="true" />
+          <span>PV Jury</span>
         </button>
       </nav>
 
-      {/* TAB 1: ATTENDANCE & QR PROJECTOR */}
+      {/* ========================================================= */}
+      {/* TAB 1: ATTENDANCE, QR PROJECTOR & MANUAL OVERRIDE         */}
+      {/* ========================================================= */}
       {activeTab === 'attendance' && (
         <section className="card">
           <div className="flex-between" style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem', marginBottom: '1.25rem' }}>
             <div>
-              <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Émargement & Projection du Code QR</h2>
+              <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Émargement & Code QR Anti-Triche Rotatif</h2>
               <p className="text-muted" style={{ margin: '0.25rem 0 0' }}>
-                Projetez ce code sur l’écran de l'amphi. Les étudiants le scannent depuis leur smartphone.
+                Jeton TOTP renouvelé toutes les 15 secondes via Redis pour empêcher les partages de photos d'écran.
               </p>
             </div>
+
             {session && (
-              <button className="btn btn-danger" onClick={closeSession}>
-                Clôturer la séance
-              </button>
+              <div className="flex-row">
+                <Button
+                  variant="primary"
+                  onClick={() => setIsProjectorFullscreen(true)}
+                >
+                  Mode Vidéoprojecteur (Plein Écran)
+                </Button>
+                <Button variant="danger" onClick={closeSession}>
+                  Clôturer la séance
+                </Button>
+              </div>
             )}
           </div>
 
           {!session ? (
             <div style={{ textAlign: 'center', padding: '3rem 1.5rem', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-lg)' }}>
-              <div style={{ fontSize: '3rem', marginBottom: '1rem' }}>🎓</div>
+              <div style={{ width: '56px', height: '56px', borderRadius: '50%', background: 'var(--primary-bg)', color: 'var(--primary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginBottom: '1rem' }}>
+                <GraduationCapIcon size={28} aria-hidden="true" />
+              </div>
               <h3 style={{ margin: '0 0 0.5rem' }}>Prêt à commencer le cours ?</h3>
               <p className="text-muted" style={{ maxWidth: '480px', margin: '0 auto 1.5rem' }}>
-                Ouvrez la séance pour générer le code QR dynamique (renouvelé automatiquement toutes les 30 secondes via Redis).
+                Ouvrez la séance pour générer le code QR dynamique (renouvelé automatiquement toutes les 15 secondes via Redis).
               </p>
-              <button className="btn btn-primary" onClick={openSession} disabled={!subjectId} style={{ padding: '0.75rem 2rem', fontSize: '1rem' }}>
+              <Button variant="primary" size="lg" onClick={openSession} disabled={!subjectId}>
                 Ouvrir la séance de présence
-              </button>
+              </Button>
             </div>
           ) : (
-            <div className="projector-card">
-              <div className="flex-between" style={{ marginBottom: '1rem' }}>
-                <span className="projector-status-pill">
-                  <span className="pulse-dot"></span>
-                  Projection active en classe
-                </span>
-                <span className="badge badge-ontime" style={{ fontSize: '0.85rem' }}>
-                  Jeton dynamique Redis (TTL 30s)
-                </span>
+            <div className="grid-2">
+              <div className="projector-card">
+                <div className="flex-between" style={{ marginBottom: '1rem' }}>
+                  <span className="projector-status-pill">
+                    <span className="live-dot" />
+                    Projection active en classe
+                  </span>
+                  <StatusPill status="PRESENT" text="Jeton TOTP (15s)" />
+                </div>
+
+                {qr ? (
+                  <div>
+                    <div className="projector-qr-box">
+                      <QRCodeSVG
+                        value={JSON.stringify({ sessionId: qr.sessionId, token: qr.token })}
+                        size={260}
+                        level="H"
+                        aria-label="Code QR d'émargement"
+                      />
+                    </div>
+
+                    <div className="countdown-bar-container" style={{ maxWidth: '320px', margin: '1rem auto' }}>
+                      <div
+                        className="countdown-bar"
+                        style={{
+                          width: `${Math.max(0, (countdown / 15) * 100)}%`,
+                          background: countdown <= 4 ? '#b42318' : 'var(--primary)',
+                        }}
+                      />
+                    </div>
+
+                    <div style={{ display: 'flex', justifyContent: 'center', gap: '1.5rem', fontSize: '0.95rem' }}>
+                      <span className="text-muted">Séance : <strong style={{ fontVariantNumeric: 'tabular-nums' }}>{qr.sessionId.slice(0, 8)}…</strong></span>
+                      <span style={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: countdown <= 4 ? '#b42318' : 'var(--text-primary)' }}>
+                        Rotation dans : {countdown} s
+                      </span>
+                    </div>
+
+                    <div style={{ textAlign: 'center', marginTop: '1.25rem' }}>
+                      <Button
+                        variant="secondary"
+                        onClick={() => setIsProjectorFullscreen(true)}
+                      >
+                        Agrandir pour l'Amphithéâtre
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-muted">Génération du code QR en cours…</p>
+                )}
               </div>
 
-              {qr ? (
-                <div>
-                  <div className="projector-qr-box">
-                    <QRCodeSVG
-                      value={JSON.stringify({ sessionId: qr.sessionId, token: qr.token })}
-                      size={280}
-                      level="H"
-                    />
-                  </div>
-
-                  <div className="countdown-bar-container" style={{ maxWidth: '360px', margin: '1rem auto' }}>
-                    <div
-                      className="countdown-bar"
-                      style={{
-                        width: `${Math.max(0, (countdown / 30) * 100)}%`,
-                        background: countdown <= 5 ? '#dc2626' : 'var(--primary)',
-                      }}
-                    ></div>
-                  </div>
-
-                  <div style={{ display: 'flex', justifyContent: 'center', gap: '1.5rem', fontSize: '0.95rem' }}>
-                    <span className="text-muted">Séance : <strong>{qr.sessionId.slice(0, 8)}…</strong></span>
-                    <span style={{ fontWeight: 700, color: countdown <= 5 ? '#dc2626' : 'var(--text-primary)' }}>
-                      Renouvellement dans : {countdown} s
-                    </span>
-                  </div>
+              {/* Live Attendance Roster & Manual Override Toggles */}
+              <div className="card" style={{ padding: '1rem' }}>
+                <div className="flex-between" style={{ marginBottom: '0.5rem' }}>
+                  <h3 style={{ fontSize: '1rem', margin: 0 }}>
+                    Émargements en direct ({presentStudentsCount} / {sessionRoster.length} présents)
+                  </h3>
+                  <StatusPill
+                    status={presentStudentsCount > 0 ? 'PRESENT' : 'PENDING'}
+                    text={`${presentStudentsCount} présent(s)`}
+                  />
                 </div>
-              ) : (
-                <p className="text-muted">Génération du code QR en cours…</p>
-              )}
+                <p className="text-muted" style={{ fontSize: '0.82rem', margin: '0 0 1rem' }}>
+                  En cas de panne de batterie ou de caméra, ajustez manuellement le statut d'un étudiant.
+                </p>
+
+                <div style={{ maxHeight: '380px', overflowY: 'auto' }}>
+                  <table className="data-table" style={{ fontSize: '0.82rem' }}>
+                    <thead>
+                      <tr>
+                        <th>Étudiant</th>
+                        <th>Statut</th>
+                        <th>Ajustement Manuel</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sessionRoster.map((st) => (
+                        <tr key={st.id}>
+                          <td>
+                            <strong>{st.fullName}</strong>
+                            <div className="text-muted" style={{ fontSize: '0.72rem' }}>{st.email}</div>
+                          </td>
+                          <td>
+                            <StatusPill
+                              status={
+                                st.status === 'present'
+                                  ? 'PRESENT'
+                                  : st.status === 'excused'
+                                  ? 'EXCUSED'
+                                  : 'ABSENT'
+                              }
+                            />
+                          </td>
+                          <td>
+                            <div className="flex-row" style={{ gap: '0.25rem' }}>
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                style={{ padding: '0.15rem 0.45rem', fontSize: '0.72rem' }}
+                                onClick={() => handleManualOverride(session.id, st.id, 'present')}
+                              >
+                                Présent
+                              </Button>
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                style={{ padding: '0.15rem 0.45rem', fontSize: '0.72rem' }}
+                                onClick={() => handleManualOverride(session.id, st.id, 'absent')}
+                              >
+                                Absent
+                              </Button>
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                style={{ padding: '0.15rem 0.45rem', fontSize: '0.72rem' }}
+                                onClick={() => handleManualOverride(session.id, st.id, 'excused')}
+                              >
+                                Excusé
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             </div>
           )}
         </section>
       )}
 
-      {/* TAB 2: PUBLISH DOCUMENTS & TPS */}
+      {/* ========================================================= */}
+      {/* TAB 2: COURSE DOCUMENTS & ASSIGNMENT CREATION             */}
+      {/* ========================================================= */}
       {activeTab === 'resources' && (
         <div style={{ display: 'grid', gap: '1.5rem' }}>
           <section className="card">
-            <h2>Publier un Document ou Devoir (TP)</h2>
+            <h2 style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem', marginBottom: '1.25rem' }}>
+              Publier un Nouveau Document ou Énoncé de TP
+            </h2>
+
             <div className="grid-2" style={{ marginBottom: '1rem' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>
-                  Type de contenu
+                  Nature de la ressource
                 </label>
                 <select
                   value={form.kind}
                   onChange={(e) => setForm({ ...form, kind: e.target.value })}
                   style={{ width: '100%' }}
                 >
-                  <option value="tp">Travail Pratique (TP à rendre)</option>
-                  <option value="course">Support de cours (PDF / Document)</option>
+                  <option value="tp">Travail Pratique (TP noté)</option>
+                  <option value="course">Support de cours / TD</option>
                 </select>
               </div>
 
@@ -388,7 +752,8 @@ export default function Teacher() {
                   Titre du document
                 </label>
                 <input
-                  placeholder="ex: TP 1 — Communication RabbitMQ"
+                  type="text"
+                  placeholder="ex: TP 03 — Architecture Microservices"
                   value={form.title}
                   onChange={(e) => setForm({ ...form, title: e.target.value })}
                   style={{ width: '100%' }}
@@ -397,7 +762,7 @@ export default function Teacher() {
             </div>
 
             {form.kind === 'tp' && (
-              <div style={{ background: 'var(--bg-subtle)', padding: '1rem', borderRadius: 'var(--radius-md)', marginBottom: '1.25rem' }}>
+              <div style={{ marginBottom: '1rem' }}>
                 <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>
                   Date et heure limite de rendu
                 </label>
@@ -406,40 +771,37 @@ export default function Teacher() {
                     type="datetime-local"
                     value={form.deadline}
                     onChange={(e) => setForm({ ...form, deadline: e.target.value })}
-                    style={{ minWidth: '260px' }}
                   />
-                  <div className="flex-row" style={{ gap: '0.35rem' }}>
-                    <button type="button" className="btn btn-secondary" style={{ minHeight: '36px', fontSize: '0.8rem' }} onClick={() => setDeadlinePreset(3)}>
-                      +3 jours
-                    </button>
-                    <button type="button" className="btn btn-secondary" style={{ minHeight: '36px', fontSize: '0.8rem' }} onClick={() => setDeadlinePreset(7)}>
-                      +1 semaine
-                    </button>
-                    <button type="button" className="btn btn-secondary" style={{ minHeight: '36px', fontSize: '0.8rem' }} onClick={() => setDeadlinePreset(14)}>
-                      +2 semaines
-                    </button>
-                  </div>
+                  <Button variant="secondary" size="sm" onClick={() => setDeadlinePreset(7)}>
+                    Dans 1 semaine
+                  </Button>
+                  <Button variant="secondary" size="sm" onClick={() => setDeadlinePreset(14)}>
+                    Dans 2 semaines
+                  </Button>
                 </div>
               </div>
             )}
 
             <div>
-              <label className="btn btn-primary" style={{ cursor: 'pointer', padding: '0.75rem 1.5rem' }}>
-                {publishing ? 'Publication vers MinIO en cours…' : '📁 Sélectionner le fichier et publier'}
-                <input
-                  type="file"
-                  style={{ display: 'none' }}
-                  disabled={publishing}
-                  onChange={(e) => e.target.files[0] && handlePublish(e.target.files[0])}
-                />
+              <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>
+                Fichier source (PDF, ZIP, DOCX...)
               </label>
+              <input
+                type="file"
+                disabled={publishing}
+                onChange={(e) => e.target.files[0] && handlePublish(e.target.files[0])}
+              />
             </div>
           </section>
 
           <section className="card">
             <h2>Documents et Devoirs Publiés ({resources.length})</h2>
             {resources.length === 0 ? (
-              <p className="text-muted">Aucun document publié dans cette matière.</p>
+              <EmptyState
+                icon={BookOpenIcon}
+                title="Aucun document publié"
+                description="Publiez votre premier énoncé de cours ou sujet de TP ci-dessus."
+              />
             ) : (
               <div className="table-responsive">
                 <table className="data-table">
@@ -447,46 +809,21 @@ export default function Teacher() {
                     <tr>
                       <th>Type</th>
                       <th>Titre</th>
-                      <th>Date limite</th>
-                      <th>Publication</th>
-                      <th>Actions</th>
+                      <th>Fichier</th>
+                      <th>Date Limite</th>
                     </tr>
                   </thead>
                   <tbody>
                     {resources.map((r) => (
                       <tr key={r.id}>
                         <td>
-                          <span className={`badge ${r.kind === 'tp' ? 'badge-ontime' : 'badge-pending'}`}>
-                            {r.kind === 'tp' ? 'TP à rendre' : 'Support de cours'}
+                          <span className={`badge ${r.kind === 'tp' ? 'badge-primary' : 'badge-neutral'}`}>
+                            {r.kind === 'tp' ? 'TP' : 'Cours'}
                           </span>
                         </td>
                         <td style={{ fontWeight: 600 }}>{r.title}</td>
-                        <td>
-                          {r.deadline ? (
-                            <span>{new Date(r.deadline).toLocaleString('fr-FR')}</span>
-                          ) : (
-                            <span className="text-muted">—</span>
-                          )}
-                        </td>
-                        <td className="text-muted">
-                          {new Date(r.created_at).toLocaleDateString('fr-FR')}
-                        </td>
-                        <td>
-                          <div className="flex-row">
-                            {r.kind === 'tp' && (
-                              <button
-                                className="btn btn-primary"
-                                style={{ minHeight: '34px', fontSize: '0.82rem' }}
-                                onClick={() => {
-                                  setActiveTab('grading');
-                                  viewSubmissions(r);
-                                }}
-                              >
-                                Évaluer les rendus
-                              </button>
-                            )}
-                          </div>
-                        </td>
+                        <td>{r.fileName}</td>
+                        <td>{r.deadline ? new Date(r.deadline).toLocaleString('fr-FR') : 'Sans date limite'}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -497,196 +834,643 @@ export default function Teacher() {
         </div>
       )}
 
-      {/* TAB 3: GRADING & RISK MONITORING DESK */}
+      {/* ========================================================= */}
+      {/* TAB 3: GRADING, RUBRICS, SIMILARITY & INTERVENTION       */}
+      {/* ========================================================= */}
       {activeTab === 'grading' && (
         <section className="card">
           <div className="flex-between" style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem', marginBottom: '1.25rem' }}>
             <div>
-              <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Pupitre de Notation & Détection des Risques</h2>
+              <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Pupitre de Notation & Détection de Similarités</h2>
               <p className="text-muted" style={{ margin: '0.25rem 0 0' }}>
-                Évaluez les travaux déposés et visualisez les alertes de risque pédagogique calculées par l’IA.
+                Barème par rubriques, téléchargement groupé, analyse anti-plagiat et alertes de risque académique.
               </p>
             </div>
 
-            {tpsList.length > 0 && (
-              <div className="flex-row">
-                <label style={{ fontSize: '0.85rem', fontWeight: 600 }}>Choisir le TP :</label>
-                <select
-                  value={selectedTp?.id || ''}
-                  onChange={(e) => {
-                    const tp = tpsList.find((t) => t.id === e.target.value);
-                    if (tp) viewSubmissions(tp);
-                  }}
-                  style={{ minWidth: '220px' }}
-                >
-                  {tpsList.map((tp) => (
-                    <option key={tp.id} value={tp.id}>
-                      {tp.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
+            <div className="flex-row">
+              <Button
+                variant="secondary"
+                icon={DownloadIcon}
+                onClick={batchDownload}
+                disabled={!selectedTp}
+              >
+                Télécharger tout (ZIP)
+              </Button>
+              <Button
+                variant="secondary"
+                icon={AlertTriangleIcon}
+                onClick={runSimilarityCheck}
+                disabled={!selectedTp || loadingSimilarity}
+              >
+                {loadingSimilarity ? 'Analyse en cours…' : 'Détecter Plagiat'}
+              </Button>
+              <Button
+                variant="secondary"
+                icon={FileTextIcon}
+                onClick={() => window.open(`/api/grades/export?subjectId=${subjectId}`, '_blank')}
+              >
+                Exporter CSV
+              </Button>
+              <Button
+                variant="primary"
+                icon={UploadIcon}
+                onClick={() => setShowCsvModal(true)}
+              >
+                Importer CSV
+              </Button>
+            </div>
           </div>
 
-          {tpsList.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '2rem', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)' }}>
-              <p className="text-muted" style={{ margin: 0 }}>
-                Aucun TP à rendre n’a été publié dans cette matière. Publiez-en un dans l’onglet <strong>Documents & TPs</strong>.
+          {/* TP Selector Pills */}
+          <div className="filter-pill-group" style={{ marginBottom: '1.25rem' }}>
+            {tpsList.map((tp) => (
+              <button
+                type="button"
+                key={tp.id}
+                className={`filter-pill ${selectedTp?.id === tp.id ? 'active' : ''}`}
+                onClick={() => viewSubmissions(tp)}
+              >
+                {tp.title}
+              </button>
+            ))}
+          </div>
+
+          {/* Submissions Table with sticky header & accessible risk tooltips */}
+          {submissionsData ? (
+            <SubmissionsTable
+              submissions={submissionsData.submitted}
+              studentRisks={studentRisks}
+              similarityData={similarityData}
+              onDownload={downloadSubmission}
+              onGrade={(sub) => {
+                setGradingSub(sub);
+                setGradeInput({
+                  sessionType: sub.session_type || 'PRINCIPALE',
+                  comment: sub.comment || '',
+                });
+              }}
+              onConvene={(id, name) => setInterventionModal({ studentId: id, studentName: name })}
+            />
+          ) : (
+            <EmptyState
+              icon={ClipboardCheckIcon}
+              title="Sélectionnez un TP"
+              description="Cliquez sur l'un des TPs ci-dessus pour afficher la liste des devoirs rendus."
+            />
+          )}
+        </section>
+      )}
+
+      {/* ========================================================= */}
+      {/* TAB 4: ABSENCE JUSTIFICATIONS REVIEW                     */}
+      {/* ========================================================= */}
+      {activeTab === 'justifications' && (
+        <section className="card">
+          <div className="flex-between" style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem', marginBottom: '1.25rem' }}>
+            <div>
+              <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Examen des Justifications d'Absence</h2>
+              <p className="text-muted" style={{ margin: '0.25rem 0 0' }}>
+                Validez ou refusez les certificats médicaux et motifs d'absence soumis par les étudiants.
               </p>
             </div>
-          ) : !selectedTp ? (
-            <p className="text-muted">Sélectionnez un TP ci-dessus pour consulter les rendus.</p>
-          ) : !submissionsData ? (
-            <p className="text-muted">Chargement des copies…</p>
+            <StatusPill
+              status="PENDING"
+              text={`${justifications.filter((j) => j.status === 'PENDING').length} en attente`}
+            />
+          </div>
+
+          {justifications.length === 0 ? (
+            <EmptyState
+              icon={FileTextIcon}
+              title="Aucune justification déposée"
+              description="Toutes les absences constatées pour ce cours ont été traitées ou aucune demande n'a été soumise."
+            />
           ) : (
-            <div>
-              <div className="flex-row" style={{ gap: '1rem', marginBottom: '1.25rem' }}>
-                <div className="stat-card" style={{ flex: 1 }}>
-                  <div className="stat-val">{submissionsData.submitted.length}</div>
-                  <div className="stat-label">Copies rendues</div>
-                </div>
-                <div className="stat-card" style={{ flex: 1 }}>
-                  <div className="stat-val" style={{ color: '#dc2626' }}>{submissionsData.missing.length}</div>
-                  <div className="stat-label">Non rendus</div>
-                </div>
-              </div>
-
-              {submissionsData.submitted.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '2rem', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)' }}>
-                  <p className="text-muted" style={{ margin: 0 }}>
-                    Aucun étudiant n’a encore déposé sa copie pour <strong>{selectedTp.title}</strong>.
-                  </p>
-                </div>
-              ) : (
-                <div className="table-responsive">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Étudiant</th>
-                        <th>Version</th>
-                        <th>Horodatage</th>
-                        <th>Indicateur Risque</th>
-                        <th>Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {submissionsData.submitted.map((sub) => {
-                        const risk = studentRisks[sub.student_id];
-                        const riskBadgeClass = !risk
-                          ? 'badge-pending'
-                          : risk.level === 'HIGH'
-                          ? 'badge-risk-high'
-                          : risk.level === 'MEDIUM'
-                          ? 'badge-risk-med'
-                          : 'badge-risk-low';
-
-                        return (
-                          <tr key={sub.id}>
-                            <td style={{ fontWeight: 600 }}>
-                              <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.85rem' }}>
-                                {sub.student_id.slice(0, 8)}…
-                              </span>
-                            </td>
-                            <td>v{sub.version}</td>
-                            <td>
-                              <span className={`badge ${sub.status === 'LATE' ? 'badge-late' : 'badge-ontime'}`}>
-                                {sub.status === 'LATE' ? 'En retard' : 'À temps'}
-                              </span>
-                            </td>
-                            <td>
-                              <span
-                                className={`badge ${riskBadgeClass}`}
-                                title={Array.isArray(risk?.reasons) ? risk.reasons.join('; ') : (typeof risk?.reasons === 'string' ? risk.reasons : '')}
-                                style={{ cursor: 'help' }}
-                              >
-                                {risk ? `${risk.level} (${risk.score})` : 'Calcul…'}
-                              </span>
-                            </td>
-                            <td>
-                              <div className="flex-row">
-                                <button
-                                  className="btn btn-secondary"
-                                  style={{ minHeight: '34px', fontSize: '0.82rem' }}
-                                  onClick={() => downloadSubmission(sub.id)}
-                                >
-                                  📥 Télécharger
-                                </button>
-                                <button
-                                  className="btn btn-primary"
-                                  style={{ minHeight: '34px', fontSize: '0.82rem' }}
-                                  onClick={() => {
-                                    setGradingSub(sub);
-                                    setGradeInput({ value: '', comment: '' });
-                                  }}
-                                >
-                                  ✏️ Noter
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Focused Grading Modal */}
-          {gradingSub && (
-            <div className="modal-overlay">
-              <div className="modal-card">
-                <h3 style={{ margin: '0 0 0.5rem' }}>Évaluer la copie de l'étudiant</h3>
-                <p className="text-muted" style={{ margin: '0 0 1.25rem' }}>
-                  Étudiant : <code>{gradingSub.student_id}</code> (v{gradingSub.version})
-                </p>
-
-                <div style={{ display: 'grid', gap: '1rem', marginBottom: '1.5rem' }}>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>
-                      Note sur 20
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      max="20"
-                      step="0.25"
-                      placeholder="ex: 15.5"
-                      value={gradeInput.value}
-                      autoFocus
-                      onChange={(e) => setGradeInput({ ...gradeInput, value: e.target.value })}
-                      style={{ width: '100%', fontSize: '1.1rem', fontWeight: 700 }}
-                    />
-                  </div>
-
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem' }}>
-                      Commentaire pédagogique
-                    </label>
-                    <textarea
-                      rows={3}
-                      placeholder="Remarques pédagogiques pour l'étudiant…"
-                      value={gradeInput.comment}
-                      onChange={(e) => setGradeInput({ ...gradeInput, comment: e.target.value })}
-                      style={{ width: '100%', resize: 'vertical' }}
-                    />
-                  </div>
-                </div>
-
-                <div className="flex-row" style={{ justifyContent: 'flex-end', gap: '0.75rem' }}>
-                  <button className="btn btn-secondary" onClick={() => setGradingSub(null)}>
-                    Annuler
-                  </button>
-                  <button className="btn btn-primary" onClick={() => submitGrade(gradingSub.id)}>
-                    Publier la note
-                  </button>
-                </div>
-              </div>
+            <div className="table-responsive">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Étudiant(e)</th>
+                    <th>Date d'Absence</th>
+                    <th>Motif Soumis</th>
+                    <th>Certificat / Pièce</th>
+                    <th>Statut</th>
+                    <th>Décision</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {justifications.map((j) => (
+                    <tr key={j.id}>
+                      <td><strong>{j.student_name}</strong></td>
+                      <td>{new Date(j.created_at).toLocaleDateString('fr-FR')}</td>
+                      <td>{j.reason}</td>
+                      <td>
+                        {j.certificate_url ? (
+                          <a
+                            href={j.certificate_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn btn-secondary"
+                            style={{ padding: '0.2rem 0.5rem', fontSize: '0.75rem' }}
+                          >
+                            Voir Pièce
+                          </a>
+                        ) : (
+                          <span className="text-muted">Sans document</span>
+                        )}
+                      </td>
+                      <td>
+                        <StatusPill status={j.status} />
+                      </td>
+                      <td>
+                        {j.status === 'PENDING' && (
+                          <div className="flex-row">
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              icon={CheckIcon}
+                              style={{ color: '#0f4a3c' }}
+                              onClick={() => handleReviewJustification(j.id, 'APPROVED')}
+                            >
+                              Accepter
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              icon={XCircleIcon}
+                              style={{ color: '#b42318' }}
+                              onClick={() => handleReviewJustification(j.id, 'REJECTED')}
+                            >
+                              Refuser
+                            </Button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </section>
+      )}
+
+      {/* ========================================================= */}
+      {/* TAB 5: GRADE APPEALS RESOLUTION                          */}
+      {/* ========================================================= */}
+      {activeTab === 'appeals' && (
+        <section className="card">
+          <div className="flex-between" style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem', marginBottom: '1.25rem' }}>
+            <div>
+              <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Demandes de Recours & Révisions de Notes</h2>
+              <p className="text-muted" style={{ margin: '0.25rem 0 0' }}>
+                Traitez les contestations d'évaluations et ajustez la note si nécessaire.
+              </p>
+            </div>
+            <StatusPill
+              status="PENDING"
+              text={`${appeals.filter((a) => a.status === 'PENDING').length} en attente`}
+            />
+          </div>
+
+          {appeals.length === 0 ? (
+            <EmptyState
+              icon={ScaleIcon}
+              title="Aucun recours de note"
+              description="Aucune réclamation de note n'a été déposée par les étudiants pour cette matière."
+            />
+          ) : (
+            <div className="table-responsive">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Étudiant(e)</th>
+                    <th>Évaluation</th>
+                    <th>Note Actuelle</th>
+                    <th>Motif du Recours</th>
+                    <th>Statut</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {appeals.map((a) => (
+                    <tr key={a.id}>
+                      <td><strong>{a.student_name}</strong></td>
+                      <td>{a.resource_title}</td>
+                      <td>
+                        <span className="badge badge-graded">{Number(a.grade_value).toFixed(1)} / 20</span>
+                      </td>
+                      <td style={{ maxWidth: '300px' }}>{a.reason}</td>
+                      <td>
+                        <StatusPill status={a.status} />
+                      </td>
+                      <td>
+                        {a.status === 'PENDING' && (
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={() => {
+                              setAppealReviewModal(a);
+                              setAppealReviewForm({ status: 'ACCEPTED', reviewerNote: '', newGrade: a.grade_value });
+                            }}
+                          >
+                            Statuer
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ========================================================= */}
+      {/* TAB 6: OFFICIAL PV DE DÉLIBÉRATION                      */}
+      {/* ========================================================= */}
+      {activeTab === 'pv' && (
+        <section className="card">
+          <div className="flex-between" style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem', marginBottom: '1.25rem' }}>
+            <div>
+              <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Procès-Verbal (PV) Officiel de Délibération</h2>
+              <p className="text-muted" style={{ margin: '0.25rem 0 0' }}>
+                Feuille de calcul officielle LMD intégrant la règle MAX(Principale, Rattrapage) et décisions finales.
+              </p>
+            </div>
+
+            <Button variant="primary" onClick={() => window.print()}>
+              Imprimer / Exporter PDF
+            </Button>
+          </div>
+
+          {loadingPv ? (
+            <p className="text-muted">Génération du PV de délibération…</p>
+          ) : !pvData ? (
+            <EmptyState
+              icon={GraduationCapIcon}
+              title="Aucune donnée de délibération"
+              description="Les notes d'examen et moyennes n'ont pas encore été calculées pour ce cours."
+            />
+          ) : (
+            <div className="table-responsive">
+              <table className="data-table pv-sheet" style={{ fontSize: '0.85rem' }}>
+                <thead>
+                  <tr>
+                    <th>Étudiant(e)</th>
+                    <th>Note TP (/20)</th>
+                    <th>DS (/20)</th>
+                    <th>Examen Princ. (/20)</th>
+                    <th>Moyenne Princ.</th>
+                    <th>Examen Ratt. (/20)</th>
+                    <th>Moyenne Finale</th>
+                    <th>Décision du Jury</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pvData.students?.map((st) => (
+                    <tr key={st.id}>
+                      <td><strong>{st.fullName}</strong></td>
+                      <td>{st.tpGrade !== null ? `${Number(st.tpGrade).toFixed(1)}` : '—'}</td>
+                      <td>{st.dsGrade !== null ? `${Number(st.dsGrade).toFixed(1)}` : '—'}</td>
+                      <td>{st.examMain !== null ? `${Number(st.examMain).toFixed(1)}` : '—'}</td>
+                      <td>
+                        <strong>{st.averageMain !== null ? `${Number(st.averageMain).toFixed(2)}` : '—'}</strong>
+                      </td>
+                      <td>{st.examRetake !== null ? `${Number(st.examRetake).toFixed(1)}` : '—'}</td>
+                      <td>
+                        <span
+                          className={`badge ${
+                            st.finalAverage >= 10 ? 'badge-ontime' : 'badge-rejected'
+                          }`}
+                          style={{ fontWeight: 700, fontSize: '0.9rem' }}
+                        >
+                          {st.finalAverage !== null ? `${Number(st.finalAverage).toFixed(2)} / 20` : '—'}
+                        </span>
+                      </td>
+                      <td>
+                        <StatusPill
+                          status={st.decision === 'ADMIS' ? 'ON_TIME' : st.decision === 'AJOURNE' ? 'LATE' : 'PENDING'}
+                          text={st.decision}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ========================================================= */}
+      {/* FULLSCREEN PROJECTOR SCREEN (AMPHITHEATRE VIEW)           */}
+      {/* ========================================================= */}
+      <ProjectorFullscreen
+        isOpen={isProjectorFullscreen}
+        onClose={() => setIsProjectorFullscreen(false)}
+        qr={qr}
+        countdown={countdown}
+        session={session}
+        sessionRoster={sessionRoster}
+        subjectName={currentSubject?.name}
+      />
+
+      {/* ========================================================= */}
+      {/* MODAL: RUBRIC GRADING & INTERVENTION                     */}
+      {/* ========================================================= */}
+      {gradingSub && (
+        <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="grading-modal-title">
+          <div className="modal-card" style={{ maxWidth: '520px' }}>
+            <div className="flex-between" style={{ marginBottom: '1rem' }}>
+              <h3 id="grading-modal-title" style={{ margin: 0, fontSize: 'var(--text-lg)' }}>
+                Notation par Barème : {gradingSub.student_name}
+              </h3>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '0.2rem 0.5rem', minHeight: '32px' }}
+                onClick={() => setGradingSub(null)}
+                aria-label="Fermer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div style={{ display: 'grid', gap: '0.75rem', marginBottom: '1rem' }}>
+              <div>
+                <label style={{ fontSize: '0.82rem', fontWeight: 600 }}>Architecture & Modélisation (/5 pts)</label>
+                <input
+                  type="number"
+                  min="0"
+                  max="5"
+                  step="0.5"
+                  value={rubric.architecture}
+                  onChange={(e) => setRubric({ ...rubric, architecture: e.target.value })}
+                  style={{ width: '100%' }}
+                />
+              </div>
+
+              <div>
+                <label style={{ fontSize: '0.82rem', fontWeight: 600 }}>Qualité du Code & Propreté (/10 pts)</label>
+                <input
+                  type="number"
+                  min="0"
+                  max="10"
+                  step="0.5"
+                  value={rubric.codeQuality}
+                  onChange={(e) => setRubric({ ...rubric, codeQuality: e.target.value })}
+                  style={{ width: '100%' }}
+                />
+              </div>
+
+              <div>
+                <label style={{ fontSize: '0.82rem', fontWeight: 600 }}>Tests & Tolérance aux pannes (/5 pts)</label>
+                <input
+                  type="number"
+                  min="0"
+                  max="5"
+                  step="0.5"
+                  value={rubric.tests}
+                  onChange={(e) => setRubric({ ...rubric, tests: e.target.value })}
+                  style={{ width: '100%' }}
+                />
+              </div>
+
+              <div style={{ background: 'var(--bg-subtle)', padding: '0.75rem', borderRadius: 'var(--radius-sm)' }}>
+                <strong>Total Calculé : </strong>
+                <span style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--primary)' }}>
+                  {(Number(rubric.architecture) + Number(rubric.codeQuality) + Number(rubric.tests)).toFixed(1)} / 20
+                </span>
+              </div>
+
+              <div>
+                <label style={{ fontSize: '0.82rem', fontWeight: 600 }}>Session d'Examen</label>
+                <select
+                  value={gradeInput.sessionType}
+                  onChange={(e) => setGradeInput({ ...gradeInput, sessionType: e.target.value })}
+                  style={{ width: '100%' }}
+                >
+                  <option value="PRINCIPALE">Session Principale</option>
+                  <option value="RATTRAPAGE">Session de Rattrapage</option>
+                </select>
+              </div>
+
+              <div>
+                <label style={{ fontSize: '0.82rem', fontWeight: 600 }}>Remarques pédagogiques</label>
+                <textarea
+                  rows={3}
+                  placeholder="Conseils, points forts, axes d'amélioration..."
+                  value={gradeInput.comment}
+                  onChange={(e) => setGradeInput({ ...gradeInput, comment: e.target.value })}
+                  style={{ width: '100%' }}
+                />
+              </div>
+            </div>
+
+            <div className="flex-between">
+              <Button variant="secondary" onClick={() => setGradingSub(null)}>
+                Annuler
+              </Button>
+              <Button variant="primary" onClick={() => submitGrade(gradingSub.id)}>
+                Enregistrer & Publier
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* MODAL: 1-CLICK AT-RISK INTERVENTION                      */}
+      {/* ========================================================= */}
+      {interventionModal && (
+        <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="intervention-modal-title">
+          <div className="modal-card" style={{ maxWidth: '480px' }}>
+            <div className="flex-between" style={{ marginBottom: '1rem' }}>
+              <h3 id="intervention-modal-title" style={{ margin: 0, fontSize: 'var(--text-lg)' }}>
+                Intervention Pédagogique Rapide
+              </h3>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '0.2rem 0.5rem', minHeight: '32px' }}
+                onClick={() => setInterventionModal(null)}
+                aria-label="Fermer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <p className="text-muted" style={{ fontSize: '0.85rem', margin: '0 0 1rem' }}>
+              Destinataire : <strong>{interventionModal.studentName}</strong> (Signalé à Risque)
+            </p>
+
+            <form onSubmit={handleSendIntervention} style={{ display: 'grid', gap: '0.85rem' }}>
+              <div>
+                <label style={{ fontSize: '0.85rem', fontWeight: 600 }}>Type d'intervention</label>
+                <select
+                  value={interventionForm.type}
+                  onChange={(e) => setInterventionForm({ ...interventionForm, type: e.target.value })}
+                  style={{ width: '100%' }}
+                >
+                  <option value="WARNING">Avertissement Officiel d'Assiduité</option>
+                  <option value="CONVOCATION">Convocation au Bureau Enseignant</option>
+                </select>
+              </div>
+
+              <div>
+                <label style={{ fontSize: '0.85rem', fontWeight: 600 }}>Message direct pour l'étudiant</label>
+                <textarea
+                  rows={4}
+                  required
+                  placeholder="ex: Vous avez accumulé 2 absences. Veuillez me rencontrer lors de ma permanence mercredi pour éviter l'élimination..."
+                  value={interventionForm.message}
+                  onChange={(e) => setInterventionForm({ ...interventionForm, message: e.target.value })}
+                  style={{ width: '100%' }}
+                />
+              </div>
+
+              <div className="flex-between">
+                <Button type="button" variant="secondary" onClick={() => setInterventionModal(null)}>
+                  Annuler
+                </Button>
+                <Button type="submit" variant="primary">
+                  Envoyer l'intervention
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* MODAL: APPEAL REVIEW RESOLUTION                          */}
+      {/* ========================================================= */}
+      {appealReviewModal && (
+        <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="appeal-modal-title">
+          <div className="modal-card" style={{ maxWidth: '480px' }}>
+            <div className="flex-between" style={{ marginBottom: '1rem' }}>
+              <h3 id="appeal-modal-title" style={{ margin: 0, fontSize: 'var(--text-lg)' }}>
+                Traitement du Recours de Note
+              </h3>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '0.2rem 0.5rem', minHeight: '32px' }}
+                onClick={() => setAppealReviewModal(null)}
+                aria-label="Fermer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div style={{ background: 'var(--bg-subtle)', padding: '0.75rem', borderRadius: 'var(--radius-sm)', marginBottom: '1rem', fontSize: '0.85rem' }}>
+              <div>Étudiant(e) : <strong>{appealReviewModal.student_name}</strong></div>
+              <div>Motif du recours : <em>« {appealReviewModal.reason} »</em></div>
+            </div>
+
+            <form onSubmit={handleResolveAppeal} style={{ display: 'grid', gap: '0.85rem' }}>
+              <div>
+                <label style={{ fontSize: '0.85rem', fontWeight: 600 }}>Décision</label>
+                <select
+                  value={appealReviewForm.status}
+                  onChange={(e) => setAppealReviewForm({ ...appealReviewForm, status: e.target.value })}
+                  style={{ width: '100%' }}
+                >
+                  <option value="ACCEPTED">Accepter la réclamation & ajuster</option>
+                  <option value="REJECTED">Rejeter la contestation</option>
+                </select>
+              </div>
+
+              {appealReviewForm.status === 'ACCEPTED' && (
+                <div>
+                  <label style={{ fontSize: '0.85rem', fontWeight: 600 }}>Nouvelle Note (/20)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="20"
+                    step="0.5"
+                    value={appealReviewForm.newGrade}
+                    onChange={(e) => setAppealReviewForm({ ...appealReviewForm, newGrade: e.target.value })}
+                    style={{ width: '100%' }}
+                    required
+                  />
+                </div>
+              )}
+
+              <div>
+                <label style={{ fontSize: '0.85rem', fontWeight: 600 }}>Commentaire de l'enseignant</label>
+                <textarea
+                  rows={3}
+                  placeholder="Justification de la décision..."
+                  value={appealReviewForm.reviewerNote}
+                  onChange={(e) => setAppealReviewForm({ ...appealReviewForm, reviewerNote: e.target.value })}
+                  style={{ width: '100%' }}
+                />
+              </div>
+
+              <div className="flex-between">
+                <Button type="button" variant="secondary" onClick={() => setAppealReviewModal(null)}>
+                  Annuler
+                </Button>
+                <Button type="submit" variant="primary">
+                  Valider la décision
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* MODAL: CSV GRADE IMPORT                                  */}
+      {/* ========================================================= */}
+      {showCsvModal && (
+        <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="csv-modal-title">
+          <div className="modal-card" style={{ maxWidth: '500px' }}>
+            <div className="flex-between" style={{ marginBottom: '1rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <UploadIcon size={20} style={{ color: 'var(--primary)' }} />
+                <h3 id="csv-modal-title" style={{ margin: 0, fontSize: 'var(--text-lg)' }}>
+                  Import de Notes en Masse (CSV)
+                </h3>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '0.2rem 0.5rem', minHeight: '32px' }}
+                onClick={() => setShowCsvModal(false)}
+                aria-label="Fermer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <p className="text-muted" style={{ fontSize: '0.82rem', margin: '0 0 0.75rem' }}>
+              Collez vos données au format : <code>studentId,note,commentaire</code>
+            </p>
+
+            <form onSubmit={handleImportCsv} style={{ display: 'grid', gap: '0.75rem' }}>
+              <textarea
+                rows={8}
+                placeholder={"uuid-etudiant-1, 15.5, Bon travail\nuuid-etudiant-2, 12.0, Attention aux tests"}
+                value={csvText}
+                onChange={(e) => setCsvText(e.target.value)}
+                style={{ fontFamily: 'monospace', fontSize: '0.8rem', width: '100%' }}
+                required
+              />
+              <div className="flex-between">
+                <Button type="button" variant="secondary" onClick={() => setShowCsvModal(false)}>
+                  Annuler
+                </Button>
+                <Button type="submit" variant="primary">
+                  Importer les notes
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </>
   );
