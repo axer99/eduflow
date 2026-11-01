@@ -1,33 +1,118 @@
 import { useEffect, useState, useRef } from 'react';
 import { Html5Qrcode } from 'html5-qrcode';
-import { api, uploadFile } from '../api.js';
+import { api, uploadFile, getSession, queueOfflineScan, flushOfflineScans, getOfflineScans } from '../api.js';
+import Button from '../components/Button.jsx';
+import Card from '../components/Card.jsx';
+import StatusPill from '../components/StatusPill.jsx';
+import Countdown from '../components/Countdown.jsx';
+import EmptyState from '../components/EmptyState.jsx';
+import ErrorMessage from '../components/ErrorMessage.jsx';
+import StudentHero from '../components/student/StudentHero.jsx';
+import ScanOutcomeModal from '../components/student/ScanOutcomeModal.jsx';
+import ReceiptModal from '../components/student/ReceiptModal.jsx';
+import {
+  CameraIcon,
+  ClipboardCheckIcon,
+  GraduationCapIcon,
+  CalendarIcon,
+  FileTextIcon,
+  AlertTriangleIcon,
+  ShieldIcon,
+  DownloadIcon,
+  UploadIcon,
+  ScaleIcon,
+  ClockIcon,
+  CheckCircleIcon,
+  XCircleIcon,
+  RefreshCwIcon,
+  UsersIcon,
+} from '../components/Icons.jsx';
 
 export default function Student() {
+  const session = getSession();
+  const studentId = session?.user?.id;
+
   const [subjects, setSubjects] = useState([]);
   const [resources, setResources] = useState([]);
   const [grades, setGrades] = useState(null);
   const [attendance, setAttendance] = useState(null);
-  const [activeTab, setActiveTab] = useState('scanner'); // 'scanner' | 'assignments' | 'grades'
-  const [alert, setAlert] = useState(null); // { type: 'success'|'warning'|'danger'|'info', text: '' }
-  const [receipt, setReceipt] = useState(null);
-  const [uploadingId, setUploadingId] = useState(null);
-  const [resourceFilter, setResourceFilter] = useState('all'); // 'all' | 'tp' | 'course'
+  const [justifications, setJustifications] = useState([]);
+  const [appeals, setAppeals] = useState([]);
+  const [riskInsight, setRiskInsight] = useState(null);
+  const [timetable, setTimetable] = useState([]);
+  const [classStudents, setClassStudents] = useState([]);
 
-  // Manual fallback inputs
+  // Active tab: 'scanner' | 'assignments' | 'grades' | 'calendar' | 'forum'
+  const [activeTab, setActiveTab] = useState('scanner');
+  const [alert, setAlert] = useState(null);
+  const [uploadingId, setUploadingId] = useState(null);
+  const [resourceFilter, setResourceFilter] = useState('all');
+
+  // Modals
+  const [receiptModal, setReceiptModal] = useState(null);
+  const [scanOutcome, setScanOutcome] = useState(null);
+  const [justificationModal, setJustificationModal] = useState(null);
+  const [justificationForm, setJustificationForm] = useState({ reason: '', certificateUrl: '', file: null });
+  const [appealModal, setAppealModal] = useState(null);
+  const [appealForm, setAppealForm] = useState({ reason: '' });
+  const [binomeSelection, setBinomeSelection] = useState({});
+
+  // Forum State
+  const [forumSubjectId, setForumSubjectId] = useState('');
+  const [questions, setQuestions] = useState([]);
+  const [newQuestion, setNewQuestion] = useState({ title: '', content: '' });
+  const [activeQuestion, setActiveQuestion] = useState(null);
+  const [answerContent, setAnswerContent] = useState('');
+
+  // Scanner state
   const [manualScan, setManualScan] = useState({ sessionId: '', token: '' });
   const [isScanning, setIsScanning] = useState(false);
+  const [offlineScansCount, setOfflineScansCount] = useState(0);
   const qrScannerRef = useRef(null);
 
   const loadData = () => {
-    api('/subjects').then(setSubjects).catch(() => {});
+    api('/subjects').then((s) => {
+      setSubjects(s);
+      if (s.length > 0 && !forumSubjectId) setForumSubjectId(s[0].id);
+    }).catch(() => {});
+
     api('/resources').then(setResources).catch(() => {});
     api('/grades/me').then(setGrades).catch(() => {});
     api('/attendance/me').then(setAttendance).catch(() => {});
+    api('/attendance/justifications').then(setJustifications).catch(() => {});
+    api('/grades/appeals').then(setAppeals).catch(() => {});
+    api('/courses/timetable').then(setTimetable).catch(() => []);
+
+    if (studentId) {
+      api(`/risk/students/${studentId}`).then(setRiskInsight).catch(() => {});
+    }
+
+    api('/auth/users').then((users) => {
+      if (Array.isArray(users)) {
+        setClassStudents(users.filter((u) => u.role === 'student' && u.id !== studentId));
+      }
+    }).catch(() => {});
+
+    setOfflineScansCount(getOfflineScans().length);
   };
 
   useEffect(() => {
     loadData();
+    const handleOnline = () => {
+      flushOfflineScans((count) => {
+        setAlert({ type: 'success', text: `${count} présence(s) hors-ligne synchronisée(s) avec succès !` });
+        loadData();
+      });
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
   }, []);
+
+  useEffect(() => {
+    if (forumSubjectId) {
+      api(`/courses/${forumSubjectId}/forum`).then(setQuestions).catch(() => setQuestions([]));
+    }
+  }, [forumSubjectId]);
 
   const downloadResource = async (r) => {
     try {
@@ -44,22 +129,32 @@ export default function Student() {
     setAlert(null);
     try {
       const up = await uploadFile('/submissions/upload-url', file, { resourceId: r.id });
-      const rec = await api('/submissions', { method: 'POST', body: { resourceId: r.id, ...up } });
-      setReceipt({
+      const coStudentId = binomeSelection[r.id];
+      const coStudentIds = coStudentId ? [coStudentId] : [];
+
+      const rec = await api('/submissions', {
+        method: 'POST',
+        body: { resourceId: r.id, coStudentIds, ...up },
+      });
+
+      setReceiptModal({
         title: r.title,
+        receiptHash: rec.receiptHash,
         version: rec.version,
         status: rec.status,
         submittedAt: rec.submittedAt,
+        coStudentIds: rec.coStudentIds,
       });
+
       setAlert({
         type: 'success',
-        text: `Dépôt validé avec succès (Version ${rec.version}) — ${rec.status === 'LATE' ? 'En retard' : 'À temps'}.`,
+        text: `Dépôt validé avec succès (Version ${rec.version}) — ${rec.status === 'LATE' ? 'En retard' : 'À temps'}. Reçu cryptographique généré.`,
       });
       loadData();
     } catch (e) {
       const msg = e.status === 403 && e.message === 'deadline_passed'
-        ? 'Dépôt refusé : la date limite est expirée.'
-        : `Erreur lors du dépôt : ${e.message}`;
+        ? 'Dépôt impossible : la date limite stricte est dépassée.'
+        : `Échec du dépôt : ${e.message}`;
       setAlert({ type: 'danger', text: msg });
     } finally {
       setUploadingId(null);
@@ -68,27 +163,72 @@ export default function Student() {
 
   const processAttendanceScan = async (sessionId, token) => {
     setAlert(null);
+    if (!navigator.onLine) {
+      queueOfflineScan({ sessionId, token });
+      setOfflineScansCount(getOfflineScans().length);
+      setScanOutcome({
+        type: 'offline',
+        title: 'Émargement enregistré hors-ligne',
+        message: 'Connexion réseau indisponible. Votre signature a été placée en file d’attente locale chiffrée.',
+        hint: 'Vos émargements locaux seront synchronisés automatiquement dès le rétablissement du réseau.',
+        timestamp: new Date().toLocaleTimeString('fr-FR'),
+        canRetry: false,
+      });
+      if (isScanning) stopCameraScanner();
+      return;
+    }
+
     try {
       await api('/attendance/scan', { method: 'POST', body: { sessionId, token } });
-      setAlert({ type: 'success', text: 'Présence validée avec succès pour cette séance !' });
+      setScanOutcome({
+        type: 'success',
+        title: 'Présence validée avec succès',
+        message: 'Votre présence a été enregistrée et horodatée pour cette séance.',
+        hint: 'Votre statut est désormais "Présent". Vous pouvez ranger votre appareil.',
+        timestamp: new Date().toLocaleTimeString('fr-FR'),
+        canRetry: false,
+      });
       loadData();
       if (isScanning) stopCameraScanner();
     } catch (e) {
-      let message = `Erreur : ${e.message}`;
-      let alertType = 'danger';
-
+      if (isScanning) stopCameraScanner();
       if (e.status === 410) {
-        message = 'Code QR expiré. Veuillez rescanner le nouveau code affiché à l’écran.';
-        alertType = 'warning';
+        setScanOutcome({
+          type: 'expired',
+          title: 'Code QR expiré',
+          message: 'Le jeton de sécurité rotatif (15s) n’est plus valide.',
+          hint: 'Regardez l’écran du vidéoprojecteur : le code QR se renouvelle toutes les 15 secondes. Rescannez le nouveau code affiché.',
+          timestamp: new Date().toLocaleTimeString('fr-FR'),
+          canRetry: true,
+        });
       } else if (e.status === 409) {
-        message = 'Votre présence a déjà été validée pour cette séance.';
-        alertType = 'info';
+        setScanOutcome({
+          type: 'already',
+          title: 'Présence déjà validée',
+          message: 'Votre présence a déjà été confirmée pour cette séance.',
+          hint: 'Le double émargement est impossible. Vous êtes en règle pour cette séance.',
+          timestamp: new Date().toLocaleTimeString('fr-FR'),
+          canRetry: false,
+        });
       } else if (e.status === 403) {
-        message = 'Accès refusé : vous n’êtes pas inscrit à cette matière.';
-        alertType = 'danger';
+        setScanOutcome({
+          type: 'forbidden',
+          title: 'Non inscrit à cette matière',
+          message: 'Votre identifiant étudiant ne figure pas sur la liste d’émargement de ce cours.',
+          hint: 'Signalez cette situation à votre enseignant en fin de séance pour régularisation dans le registre.',
+          timestamp: new Date().toLocaleTimeString('fr-FR'),
+          canRetry: false,
+        });
+      } else {
+        setScanOutcome({
+          type: 'error',
+          title: 'Erreur d’émargement',
+          message: e.message || 'Impossible de valider votre présence.',
+          hint: 'Vérifiez la connexion ou demandez à l’enseignant de valider manuellement votre émargement.',
+          timestamp: new Date().toLocaleTimeString('fr-FR'),
+          canRetry: true,
+        });
       }
-
-      setAlert({ type: alertType, text: message });
     }
   };
 
@@ -114,11 +254,14 @@ export default function Student() {
             setAlert({ type: 'warning', text: 'Format de code QR invalide.' });
           }
         },
-        () => {} // silent scan frame errors
+        () => {}
       );
     } catch (err) {
       setIsScanning(false);
-      setAlert({ type: 'danger', text: `Accès caméra impossible : ${err?.message || err}. Utilisez la saisie manuelle ci-dessous.` });
+      setAlert({
+        type: 'danger',
+        text: `Accès caméra impossible : ${err?.message || err}. Utilisez la saisie manuelle ci-dessous.`,
+      });
     }
   };
 
@@ -133,6 +276,88 @@ export default function Student() {
     setIsScanning(false);
   };
 
+  const submitJustification = async (e) => {
+    e.preventDefault();
+    if (!justificationModal || !justificationForm.reason.trim()) return;
+    try {
+      let certUrl = justificationForm.certificateUrl;
+      if (justificationForm.file) {
+        const up = await uploadFile('/resources/upload-url', justificationForm.file);
+        certUrl = `/api/resources/${up.fileKey}/download`;
+      }
+      await api('/attendance/justifications', {
+        method: 'POST',
+        body: {
+          sessionId: justificationModal.sessionId,
+          reason: justificationForm.reason,
+          certificateUrl: certUrl || undefined,
+        },
+      });
+      setAlert({ type: 'success', text: 'Justification d’absence transmise avec succès à l’enseignant.' });
+      setJustificationModal(null);
+      setJustificationForm({ reason: '', certificateUrl: '', file: null });
+      loadData();
+    } catch (err) {
+      setAlert({ type: 'danger', text: `Erreur justification : ${err.message}` });
+    }
+  };
+
+  const submitGradeAppeal = async (e) => {
+    e.preventDefault();
+    if (!appealModal || !appealForm.reason.trim()) return;
+    try {
+      await api('/grades/appeals', {
+        method: 'POST',
+        body: {
+          submissionId: appealModal.submissionId,
+          reason: appealForm.reason,
+        },
+      });
+      setAlert({ type: 'success', text: 'Demande de recours / révision transmise avec succès à l’enseignant.' });
+      setAppealModal(null);
+      setAppealForm({ reason: '' });
+      loadData();
+    } catch (err) {
+      setAlert({ type: 'danger', text: `Erreur recours : ${err.message}` });
+    }
+  };
+
+  const postQuestion = async (e) => {
+    e.preventDefault();
+    if (!forumSubjectId || !newQuestion.title.trim()) return;
+    try {
+      await api(`/courses/${forumSubjectId}/forum`, {
+        method: 'POST',
+        body: newQuestion,
+      });
+      setNewQuestion({ title: '', content: '' });
+      const q = await api(`/courses/${forumSubjectId}/forum`);
+      setQuestions(q);
+      setAlert({ type: 'success', text: 'Votre question a été publiée sur le forum du cours.' });
+    } catch (err) {
+      setAlert({ type: 'danger', text: `Erreur forum : ${err.message}` });
+    }
+  };
+
+  const postAnswer = async (e) => {
+    e.preventDefault();
+    if (!activeQuestion || !answerContent.trim()) return;
+    try {
+      await api(`/courses/${forumSubjectId}/forum/${activeQuestion.id}/answers`, {
+        method: 'POST',
+        body: { content: answerContent },
+      });
+      setAnswerContent('');
+      const q = await api(`/courses/${forumSubjectId}/forum`);
+      setQuestions(q);
+      const updated = q.find((x) => x.id === activeQuestion.id);
+      setActiveQuestion(updated || null);
+      setAlert({ type: 'success', text: 'Votre réponse a été postée.' });
+    } catch (err) {
+      setAlert({ type: 'danger', text: `Erreur réponse : ${err.message}` });
+    }
+  };
+
   const filteredResources = resources.filter((r) => {
     if (resourceFilter === 'tp') return r.kind === 'tp';
     if (resourceFilter === 'course') return r.kind === 'course';
@@ -140,6 +365,15 @@ export default function Student() {
   });
 
   const tpsCount = resources.filter((r) => r.kind === 'tp').length;
+
+  // Find active open session if any
+  const openSession = attendance?.records?.find((r) => !r.closed_at);
+
+  // Find nearest upcoming TP deadline
+  const upcomingTps = resources
+    .filter((r) => r.kind === 'tp' && r.deadline)
+    .sort((a, b) => new Date(a.deadline) - new Date(b.deadline));
+  const nearestTp = upcomingTps.find((r) => new Date(r.deadline) > new Date()) || upcomingTps[0];
 
   return (
     <>
@@ -149,105 +383,110 @@ export default function Student() {
         </div>
       )}
 
-      {/* Student Profile & Academic Summary Banner */}
-      <div className="hero-card">
-        <div className="flex-between">
-          <div>
-            <span className="text-muted" style={{ fontWeight: 600, display: 'block', marginBottom: '0.25rem' }}>
-              ESPACE ÉTUDIANT
-            </span>
-            <div style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-              Bienvenue sur votre portail académique
-            </div>
-            <p className="text-muted" style={{ margin: '0.25rem 0 0' }}>
-              {subjects.length > 0 ? (
-                <>Inscrit en : {subjects.map((s) => s.name).join(' • ')}</>
-              ) : (
-                'Aucune matière enregistrée'
-              )}
-            </p>
-          </div>
-
-          <div className="flex-row">
-            {/* GPA Card */}
-            {grades && grades.average !== null && grades.average !== undefined ? (
-              <div className="stat-card" style={{ padding: '0.6rem 1rem', textAlign: 'center' }}>
-                <div style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--primary)' }}>
-                  {Number(grades.average).toFixed(2)} / 20
-                </div>
-                <div className="stat-label">Moyenne Générale</div>
-              </div>
-            ) : (
-              <span className="badge badge-pending">Moyenne en attente</span>
-            )}
-
-            {/* Total Absences Card */}
-            <div className="stat-card" style={{ padding: '0.6rem 1rem', textAlign: 'center' }}>
-              <div
-                style={{
-                  fontSize: '1.35rem',
-                  fontWeight: 700,
-                  color: (attendance?.totalAbsences || 0) > 0 ? '#b91c1c' : '#15803d',
-                }}
-              >
-                {attendance?.totalAbsences || 0}
-              </div>
-              <div className="stat-label">Absences au total</div>
-            </div>
-          </div>
+      {/* Offline Sync Banner */}
+      {offlineScansCount > 0 && (
+        <div className="alert alert-warning flex-between" style={{ marginBottom: '1rem' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+            <AlertTriangleIcon size={16} aria-hidden="true" />
+            {offlineScansCount} émargement(s) en attente de synchronisation locale.
+          </span>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() =>
+              flushOfflineScans((c) => {
+                setAlert({ type: 'success', text: `${c} émargement(s) synchronisé(s) !` });
+                loadData();
+              })
+            }
+          >
+            Synchroniser maintenant
+          </Button>
         </div>
-      </div>
+      )}
 
-      {/* Modern Fluid Navigation Tabs */}
-      <nav className="nav-tabs" aria-label="Espaces étudiant">
+      {/* Top Student Task Hero (Mobile-first: Scan CTA, Live session strip, Nearest TP countdown, Academic stats) */}
+      <StudentHero
+        fullName={session?.user?.fullName}
+        subjects={subjects}
+        openSession={openSession}
+        nearestTp={nearestTp}
+        grades={grades}
+        attendance={attendance}
+        riskInsight={riskInsight}
+        onStartScan={() => {
+          setActiveTab('scanner');
+          if (!isScanning) startCameraScanner();
+        }}
+      />
+
+      {/* Desktop Navigation Tabs */}
+      <nav className="nav-tabs desktop-only-tabs" aria-label="Espaces étudiant">
         <button
+          type="button"
           className={`nav-tab ${activeTab === 'scanner' ? 'active' : ''}`}
           onClick={() => setActiveTab('scanner')}
         >
-          <span>📸 Présence & Absences</span>
-          {attendance?.totalAbsences > 0 ? (
+          <CameraIcon size={16} aria-hidden="true" />
+          <span>Présence</span>
+          {attendance?.totalAbsences > 0 && (
             <span className="badge badge-absent" style={{ marginLeft: '4px', fontSize: '0.72rem' }}>
               {attendance.totalAbsences} abs.
-            </span>
-          ) : (
-            <span className="badge badge-ontime" style={{ marginLeft: '4px', fontSize: '0.72rem' }}>
-              100%
             </span>
           )}
         </button>
 
         <button
+          type="button"
           className={`nav-tab ${activeTab === 'assignments' ? 'active' : ''}`}
           onClick={() => setActiveTab('assignments')}
         >
-          <span>📋 Mes Devoirs & TPs</span>
+          <ClipboardCheckIcon size={16} aria-hidden="true" />
+          <span>Devoirs & TPs</span>
           <span className="nav-tab-badge">{tpsCount}</span>
         </button>
 
         <button
+          type="button"
           className={`nav-tab ${activeTab === 'grades' ? 'active' : ''}`}
           onClick={() => setActiveTab('grades')}
         >
-          <span>🎓 Relevé de Notes & Moyennes</span>
-          {grades?.grades && (
-            <span className="nav-tab-badge">{grades.grades.length}</span>
-          )}
+          <GraduationCapIcon size={16} aria-hidden="true" />
+          <span>Relevé LMD</span>
+          {grades?.grades && <span className="nav-tab-badge">{grades.grades.length}</span>}
+        </button>
+
+        <button
+          type="button"
+          className={`nav-tab ${activeTab === 'calendar' ? 'active' : ''}`}
+          onClick={() => setActiveTab('calendar')}
+        >
+          <CalendarIcon size={16} aria-hidden="true" />
+          <span>Planning</span>
+        </button>
+
+        <button
+          type="button"
+          className={`nav-tab ${activeTab === 'forum' ? 'active' : ''}`}
+          onClick={() => setActiveTab('forum')}
+        >
+          <FileTextIcon size={16} aria-hidden="true" />
+          <span>Forum Q&A</span>
         </button>
       </nav>
 
       {/* ========================================================= */}
-      {/* TAB 1: ATTENDANCE & ABSENCES BY COURSE                   */}
+      {/* TAB 1: ATTENDANCE & ABSENCES (JUSTIFICATION WORKFLOW)     */}
       {/* ========================================================= */}
       {activeTab === 'scanner' && (
         <div style={{ display: 'grid', gap: '1.5rem' }}>
-          {/* Section A: Live Scanner */}
           <section className="card">
             <div style={{ textAlign: 'center', maxWidth: '520px', margin: '0 auto 1.5rem' }}>
               <h2 style={{ border: 'none', margin: '0 0 0.5rem', justifyContent: 'center' }}>
-                Émargement Express (Code QR)
+                Émargement Express (Code QR Rotatif)
               </h2>
               <p className="text-muted" style={{ margin: 0 }}>
-                Pointez la caméra de votre téléphone vers l’écran du professeur pour valider votre présence en direct.
+                Scannez le code QR dynamique (renouvelé toutes les 15s) projeté en classe pour enregistrer votre présence.
               </p>
             </div>
 
@@ -265,23 +504,30 @@ export default function Student() {
 
               <div style={{ marginTop: '1.25rem' }}>
                 {!isScanning ? (
-                  <button
-                    className="btn btn-primary"
+                  <Button
+                    variant="primary"
+                    size="lg"
+                    fullWidth
+                    icon={CameraIcon}
                     onClick={startCameraScanner}
-                    style={{ width: '100%', padding: '0.85rem 1.5rem', fontSize: '1rem', boxShadow: 'var(--shadow-sm)' }}
                   >
-                    📸 Activer la caméra et scanner
-                  </button>
+                    Activer la caméra et scanner
+                  </Button>
                 ) : (
-                  <button className="btn btn-danger" onClick={stopCameraScanner} style={{ width: '100%', padding: '0.75rem' }}>
+                  <Button
+                    variant="danger"
+                    size="md"
+                    fullWidth
+                    onClick={stopCameraScanner}
+                  >
                     Arrêter la caméra
-                  </button>
+                  </Button>
                 )}
               </div>
 
               <details style={{ marginTop: '1.5rem', textAlign: 'left', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
                 <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
-                  Saisie manuelle du code (secours)
+                  Saisie manuelle du code de session
                 </summary>
                 <div style={{ display: 'grid', gap: '0.5rem', marginTop: '0.75rem' }}>
                   <input
@@ -291,151 +537,189 @@ export default function Student() {
                     style={{ width: '100%' }}
                   />
                   <input
-                    placeholder="Code jeton (token)"
+                    placeholder="Code jeton (token 15s)"
                     value={manualScan.token}
                     onChange={(e) => setManualScan({ ...manualScan, token: e.target.value })}
                     style={{ width: '100%' }}
                   />
-                  <button
-                    className="btn btn-secondary"
+                  <Button
+                    variant="secondary"
+                    fullWidth
                     onClick={() => processAttendanceScan(manualScan.sessionId, manualScan.token)}
-                    style={{ width: '100%' }}
                   >
                     Valider le jeton manuellement
-                  </button>
+                  </Button>
                 </div>
               </details>
             </div>
           </section>
 
-          {/* Section B: Absences Breakdown by Course */}
-          <section className="card">
-            <div className="flex-between" style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem', marginBottom: '1.25rem' }}>
-              <div>
-                <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Bilan d'Assiduité par Cours</h2>
+          {/* Section B: Absence Summary per Course */}
+          {attendance?.summary && attendance.summary.length > 0 && (
+            <section className="card">
+              <div style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem', marginBottom: '1.25rem' }}>
+                <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Bilan des Absences par Matière</h2>
                 <p className="text-muted" style={{ margin: '0.25rem 0 0' }}>
-                  Nombre d’absences et taux de présence officiel pour chaque matière.
+                  Suivi réglementaire du volume d'absences autorisées avant commission de discipline.
                 </p>
               </div>
 
-              <span
-                className={`badge ${(attendance?.totalAbsences || 0) > 0 ? 'badge-absent' : 'badge-ontime'}`}
-                style={{ fontSize: '0.88rem', padding: '0.4rem 0.8rem' }}
-              >
-                {attendance?.totalAbsences || 0} absence(s) au total
+              <div className="grid-2">
+                {attendance.summary.map((s) => (
+                  <div
+                    key={s.subjectId}
+                    className="stat-card"
+                    style={{
+                      borderLeft: `4px solid ${Number(s.absentCount) > 0 ? '#b42318' : '#0f4a3c'}`,
+                    }}
+                  >
+                    <div className="flex-between">
+                      <strong style={{ fontSize: 'var(--text-base)' }}>{s.subjectName}</strong>
+                      <StatusPill
+                        status={Number(s.absentCount) > 0 ? 'ABSENT' : 'PRESENT'}
+                        text={`${s.absentCount} absence${Number(s.absentCount) > 1 ? 's' : ''}`}
+                      />
+                    </div>
+                    <div className="text-muted" style={{ fontSize: '0.82rem', marginTop: '0.4rem' }}>
+                      Présent : {s.presentCount} • Excusé : {s.excusedCount} • Total séances : {s.totalSessions}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Section C: Attendance History & Justification Action */}
+          <section className="card">
+            <div className="flex-between" style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem', marginBottom: '1.25rem' }}>
+              <div>
+                <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Historique des Séances & Justifications</h2>
+                <p className="text-muted" style={{ margin: '0.25rem 0 0' }}>
+                  Consultez vos émargements et déposez un certificat officiel pour chaque absence constatée.
+                </p>
+              </div>
+
+              <span className="badge badge-neutral" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                {attendance?.records?.length || 0} séances enregistrées
               </span>
             </div>
 
-            {!attendance?.summary || attendance.summary.length === 0 ? (
-              <p className="text-muted">Aucune séance d'émargement enregistrée pour le moment.</p>
+            {!attendance?.records || attendance.records.length === 0 ? (
+              <EmptyState
+                icon={CalendarIcon}
+                title="Aucune séance d'émargement"
+                description="Vos émargements et absences apparaîtront ici dès que vos enseignants lanceront une séance."
+              />
             ) : (
-              <div className="grid-2">
-                {attendance.summary.map((s) => {
-                  const rate = s.totalSessions > 0 ? Math.round((s.presentCount / s.totalSessions) * 100) : 100;
-                  return (
-                    <div
-                      key={s.subjectId}
-                      className="stat-card"
-                      style={{
-                        borderLeft: `4px solid ${s.absentCount > 0 ? '#b91c1c' : '#15803d'}`,
-                      }}
-                    >
-                      <div className="flex-between" style={{ marginBottom: '0.5rem' }}>
-                        <span style={{ fontWeight: 700, fontSize: '1rem', color: 'var(--text-primary)' }}>
-                          {s.subjectName}
-                        </span>
-                        <span className={`badge ${s.absentCount > 0 ? 'badge-absent' : 'badge-ontime'}`}>
-                          {s.absentCount} absence{s.absentCount > 1 ? 's' : ''}
-                        </span>
-                      </div>
-
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                        <span>Séances assistées : <strong>{s.presentCount} / {s.totalSessions}</strong></span>
-                        <span style={{ fontWeight: 600 }}>Taux : {rate}%</span>
-                      </div>
-
-                      <div className="countdown-bar-container" style={{ margin: '0.65rem 0 0', height: '5px' }}>
-                        <div
-                          className="countdown-bar"
-                          style={{
-                            width: `${rate}%`,
-                            background: rate < 80 ? '#b91c1c' : '#15803d',
-                          }}
-                        ></div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Attendance History */}
-            {attendance?.records && attendance.records.length > 0 && (
-              <details style={{ marginTop: '1.5rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
-                <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
-                  Consulter l'historique détaillé des séances ({attendance.records.length})
-                </summary>
-                <div className="table-responsive" style={{ marginTop: '0.75rem' }}>
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Matière</th>
-                        <th>Date de la séance</th>
-                        <th>Statut</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {attendance.records.map((r) => (
+              <div className="table-responsive">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Matière</th>
+                      <th>Date de la séance</th>
+                      <th>Statut</th>
+                      <th>Justification d'absence</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {attendance.records.map((r) => {
+                      const justif = justifications.find((j) => j.session_id === r.session_id);
+                      return (
                         <tr key={r.session_id}>
                           <td style={{ fontWeight: 600 }}>{r.subject_name}</td>
-                          <td>{new Date(r.opened_at || r.scanned_at).toLocaleString('fr-FR')}</td>
+                          <td style={{ fontVariantNumeric: 'tabular-nums' }}>
+                            {new Date(r.opened_at || r.scanned_at).toLocaleString('fr-FR')}
+                          </td>
                           <td>
-                            <span className={`badge ${r.status === 'present' ? 'badge-ontime' : 'badge-absent'}`}>
-                              {r.status === 'present' ? 'Présent' : 'Absent'}
-                            </span>
+                            <StatusPill
+                              status={
+                                r.status === 'present'
+                                  ? 'PRESENT'
+                                  : r.status === 'excused'
+                                  ? 'EXCUSED'
+                                  : 'ABSENT'
+                              }
+                            />
+                          </td>
+                          <td>
+                            {justif ? (
+                              <div>
+                                <StatusPill status={justif.status} />
+                                <div className="text-muted" style={{ fontSize: '0.75rem', marginTop: '0.2rem' }}>
+                                  Motif : {justif.reason}
+                                </div>
+                              </div>
+                            ) : r.status === 'absent' ? (
+                              <span className="text-muted" style={{ fontSize: '0.82rem' }}>Non justifiée</span>
+                            ) : (
+                              <span className="text-muted">—</span>
+                            )}
+                          </td>
+                          <td>
+                            {r.status === 'absent' && !justif && (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                icon={FileTextIcon}
+                                onClick={() => setJustificationModal({ sessionId: r.session_id, subjectName: r.subject_name })}
+                              >
+                                Justifier
+                              </Button>
+                            )}
+                            {justif && justif.status === 'REJECTED' && (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                icon={RefreshCwIcon}
+                                onClick={() => setJustificationModal({ sessionId: r.session_id, subjectName: r.subject_name })}
+                              >
+                                Re-soumettre
+                              </Button>
+                            )}
                           </td>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </details>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             )}
           </section>
         </div>
       )}
 
       {/* ========================================================= */}
-      {/* TAB 2: ASSIGNMENTS & TPS (WITH CLASS AVERAGE)            */}
+      {/* TAB 2: ASSIGNMENTS & TPS (BINOME & RECEIPT UPGRADE)       */}
       {/* ========================================================= */}
       {activeTab === 'assignments' && (
         <section className="card">
           <div className="flex-between" style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem', marginBottom: '1.25rem' }}>
             <div>
-              <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Devoirs et Travaux Pratiques</h2>
+              <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Devoirs, TPs & Travaux en Binôme</h2>
               <p className="text-muted" style={{ margin: '0.25rem 0 0' }}>
-                Téléchargez les consignes, observez la moyenne de la classe et déposez vos travaux.
+                Téléchargez les consignes, sélectionnez votre partenaire et déposez vos travaux avec reçu certifié SHA-256.
               </p>
             </div>
 
-            <div className="flex-row">
+            <div className="filter-pill-group">
               <button
-                className={`btn ${resourceFilter === 'all' ? 'btn-primary' : 'btn-secondary'}`}
-                style={{ minHeight: '34px', fontSize: '0.82rem' }}
+                type="button"
+                className={`filter-pill ${resourceFilter === 'all' ? 'active' : ''}`}
                 onClick={() => setResourceFilter('all')}
               >
                 Tous ({resources.length})
               </button>
               <button
-                className={`btn ${resourceFilter === 'tp' ? 'btn-primary' : 'btn-secondary'}`}
-                style={{ minHeight: '34px', fontSize: '0.82rem' }}
+                type="button"
+                className={`filter-pill ${resourceFilter === 'tp' ? 'active' : ''}`}
                 onClick={() => setResourceFilter('tp')}
               >
-                TPs à rendre ({tpsCount})
+                TPs ({tpsCount})
               </button>
               <button
-                className={`btn ${resourceFilter === 'course' ? 'btn-primary' : 'btn-secondary'}`}
-                style={{ minHeight: '34px', fontSize: '0.82rem' }}
+                type="button"
+                className={`filter-pill ${resourceFilter === 'course' ? 'active' : ''}`}
                 onClick={() => setResourceFilter('course')}
               >
                 Cours ({resources.length - tpsCount})
@@ -443,81 +727,64 @@ export default function Student() {
             </div>
           </div>
 
-          {receipt && (
-            <div className="receipt-box" style={{ marginBottom: '1.25rem' }}>
-              <div>
-                <strong>Reçu officiel de dépôt : </strong>
-                <span>{receipt.title} (v{receipt.version}) — Déposé le {new Date(receipt.submittedAt).toLocaleString('fr-FR')}</span>
-              </div>
-              <span className={`badge ${receipt.status === 'LATE' ? 'badge-late' : 'badge-ontime'}`}>
-                {receipt.status === 'LATE' ? 'En retard' : 'À temps'}
-              </span>
-            </div>
-          )}
-
           {filteredResources.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '2.5rem', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)' }}>
-              <p className="text-muted" style={{ margin: 0 }}>
-                Aucun document ou devoir ne correspond à ce filtre.
-              </p>
-            </div>
+            <EmptyState
+              icon={ClipboardCheckIcon}
+              title="Aucune ressource disponible"
+              description="Vos enseignants n'ont pas encore mis d'énoncé ou de cours en ligne pour votre groupe."
+            />
           ) : (
             <div className="table-responsive">
               <table className="data-table">
                 <thead>
                   <tr>
                     <th>Type</th>
-                    <th>Titre & Sujet</th>
-                    <th>Moyenne Classe (TP)</th>
+                    <th>Titre & Énoncé</th>
+                    <th>Binôme</th>
                     <th>Échéance</th>
-                    <th>Actions & Rendu</th>
+                    <th>Actions & Dépôt</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredResources.map((r) => {
                     const isLate = r.deadline && new Date() > new Date(r.deadline);
-                    const tpAvgInfo = grades?.tpAverages && grades.tpAverages[r.id];
-
                     return (
                       <tr key={r.id}>
                         <td>
-                          <span className={`badge ${r.kind === 'tp' ? 'badge-ontime' : 'badge-pending'}`}>
+                          <span className={`badge ${r.kind === 'tp' ? 'badge-primary' : 'badge-neutral'}`}>
                             {r.kind === 'tp' ? 'TP' : 'Cours'}
                           </span>
                         </td>
                         <td>
                           <div style={{ fontWeight: 600 }}>{r.title}</div>
-                          <div className="text-muted" style={{ fontSize: '0.8rem' }}>
-                            Publié le {new Date(r.created_at).toLocaleDateString('fr-FR')}
-                          </div>
+                          <span className="text-muted" style={{ fontSize: '0.8rem' }}>{r.fileName}</span>
                         </td>
                         <td>
                           {r.kind === 'tp' ? (
-                            tpAvgInfo ? (
-                              <div>
-                                <span className="badge badge-graded" style={{ fontSize: '0.82rem', fontWeight: 700 }}>
-                                  {Number(tpAvgInfo.average).toFixed(1)} / 20
-                                </span>
-                                <div className="text-muted" style={{ fontSize: '0.75rem', marginTop: '0.2rem' }}>
-                                  {tpAvgInfo.count} copie{tpAvgInfo.count > 1 ? 's' : ''} notée{tpAvgInfo.count > 1 ? 's' : ''}
-                                </div>
-                              </div>
-                            ) : (
-                              <span className="text-muted" style={{ fontSize: '0.82rem' }}>
-                                En attente de correction
-                              </span>
-                            )
+                            <select
+                              value={binomeSelection[r.id] || ''}
+                              onChange={(e) => setBinomeSelection({ ...binomeSelection, [r.id]: e.target.value })}
+                              style={{ fontSize: '0.82rem', padding: '0.35rem 0.5rem', width: '100%', maxWidth: '200px' }}
+                              aria-label={`Binôme pour ${r.title}`}
+                            >
+                              <option value="">Solo (individuel)</option>
+                              {classStudents.map((st) => (
+                                <option key={st.id} value={st.id}>
+                                  Binôme : {st.fullName}
+                                </option>
+                              ))}
+                            </select>
                           ) : (
                             <span className="text-muted">—</span>
                           )}
                         </td>
                         <td>
                           {r.deadline ? (
-                            <div style={{ fontSize: '0.85rem' }}>
-                              <div>{new Date(r.deadline).toLocaleString('fr-FR')}</div>
-                              <span className={`badge ${isLate ? 'badge-late' : 'badge-ontime'}`} style={{ marginTop: '0.2rem' }}>
-                                {isLate ? 'Délai dépassé' : 'En cours'}
-                              </span>
+                            <div>
+                              <Countdown targetDate={r.deadline} />
+                              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
+                                {new Date(r.deadline).toLocaleString('fr-FR')}
+                              </div>
                             </div>
                           ) : (
                             <span className="text-muted">Sans date limite</span>
@@ -525,20 +792,35 @@ export default function Student() {
                         </td>
                         <td>
                           <div className="flex-row">
-                            <button
-                              className="btn btn-secondary"
-                              style={{ minHeight: '34px', fontSize: '0.82rem' }}
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              icon={DownloadIcon}
                               onClick={() => downloadResource(r)}
                             >
-                              📥 Télécharger
-                            </button>
+                              Télécharger
+                            </Button>
 
                             {r.kind === 'tp' && (
                               <label
                                 className="btn btn-primary"
-                                style={{ minHeight: '34px', fontSize: '0.82rem', cursor: 'pointer' }}
+                                style={{
+                                  minHeight: '36px',
+                                  fontSize: '0.82rem',
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '0.4rem',
+                                }}
                               >
-                                {uploadingId === r.id ? 'Dépôt en cours…' : '📤 Déposer le TP'}
+                                {uploadingId === r.id ? (
+                                  'Dépôt en cours…'
+                                ) : (
+                                  <>
+                                    <UploadIcon size={14} aria-hidden="true" />
+                                    <span>Déposer</span>
+                                  </>
+                                )}
                                 <input
                                   type="file"
                                   style={{ display: 'none' }}
@@ -560,67 +842,70 @@ export default function Student() {
       )}
 
       {/* ========================================================= */}
-      {/* TAB 3: GRADES TRANSCRIPT (WITH CLASS TP AVERAGE)         */}
+      {/* TAB 3: GRADES & CLASS COMPARISON & RECHECK REQUEST        */}
       {/* ========================================================= */}
       {activeTab === 'grades' && (
         <section className="card">
           <div className="flex-between" style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem', marginBottom: '1.25rem' }}>
             <div>
-              <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Relevé de Notes & Moyennes de TP</h2>
+              <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Relevé de Notes & Recours LMD</h2>
               <p className="text-muted" style={{ margin: '0.25rem 0 0' }}>
-                Comparez vos résultats avec la moyenne de chaque TP et consultez les remarques de l’enseignant.
+                Consultez vos notes avec barème, comparaison à la moyenne de promotion et procédure de contestation.
               </p>
             </div>
 
             {grades && grades.average !== null && grades.average !== undefined && (
-              <span className="badge badge-graded" style={{ fontSize: '0.95rem', padding: '0.4rem 0.85rem' }}>
+              <span className="badge badge-graded" style={{ fontSize: '0.92rem', padding: '0.4rem 0.85rem' }}>
                 Moyenne Générale : {Number(grades.average).toFixed(2)} / 20
               </span>
             )}
           </div>
 
           {!grades || !grades.grades || grades.grades.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '2.5rem', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)' }}>
-              <div style={{ fontSize: '2.5rem', marginBottom: '0.75rem' }}>📝</div>
-              <h3 style={{ margin: '0 0 0.5rem' }}>Aucune note publiée</h3>
-              <p className="text-muted" style={{ margin: 0 }}>
-                Vos enseignants n’ont pas encore publié de note pour vos devoirs.
-              </p>
-            </div>
+            <EmptyState
+              icon={GraduationCapIcon}
+              title="Aucune note publiée"
+              description="Les évaluations notées par vos professeurs apparaîtront ici dès leur publication officielle."
+            />
           ) : (
             <div className="table-responsive">
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>Matière / Évaluation</th>
+                    <th>Évaluation / Matière</th>
                     <th>Ma Note</th>
-                    <th>Moyenne du TP (Classe)</th>
-                    <th>Comparaison</th>
-                    <th>Commentaire de l’enseignant</th>
+                    <th>Moyenne Promo</th>
+                    <th>Positionnement</th>
+                    <th>Session</th>
+                    <th>Remarque</th>
+                    <th>État Recours</th>
+                    <th>Action</th>
                   </tr>
                 </thead>
                 <tbody>
                   {grades.grades.map((g) => {
-                    const matchedRes = resources.find((res) => res.id === g.resource_id);
-                    const title = matchedRes ? matchedRes.title : (g.resource_title || 'Travail pratique');
-                    const diff = g.tp_average !== null && g.tp_average !== undefined ? Number(g.value) - Number(g.tp_average) : null;
+                    const appeal = appeals.find((a) => a.submission_id === g.submission_id);
+                    const diff =
+                      g.tp_average !== null && g.tp_average !== undefined
+                        ? Number(g.value) - Number(g.tp_average)
+                        : null;
 
                     return (
                       <tr key={g.submission_id}>
-                        <td style={{ fontWeight: 600 }}>{title}</td>
+                        <td style={{ fontWeight: 600 }}>{g.resource_title || 'Travail Pratique'}</td>
                         <td>
-                          <span className="badge badge-graded" style={{ fontSize: '0.92rem', fontWeight: 700 }}>
+                          <span
+                            className="badge badge-graded"
+                            style={{ fontSize: '0.95rem', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}
+                          >
                             {Number(g.value).toFixed(1)} / 20
                           </span>
                         </td>
-                        <td>
+                        <td style={{ fontVariantNumeric: 'tabular-nums' }}>
                           {g.tp_average !== null && g.tp_average !== undefined ? (
-                            <div>
-                              <span style={{ fontWeight: 600 }}>{Number(g.tp_average).toFixed(1)} / 20</span>
-                              <div className="text-muted" style={{ fontSize: '0.75rem' }}>
-                                ({g.tp_count || 1} noté{g.tp_count > 1 ? 's' : ''})
-                              </div>
-                            </div>
+                            <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>
+                              {Number(g.tp_average).toFixed(1)} / 20
+                            </span>
                           ) : (
                             <span className="text-muted">—</span>
                           )}
@@ -628,17 +913,58 @@ export default function Student() {
                         <td>
                           {diff !== null ? (
                             <span
-                              className={`badge ${diff >= 0 ? 'badge-ontime' : 'badge-late'}`}
-                              style={{ fontSize: '0.8rem' }}
+                              className={`badge ${diff > 0 ? 'badge-ontime' : diff < 0 ? 'badge-late' : 'badge-neutral'}`}
+                              style={{ fontVariantNumeric: 'tabular-nums' }}
                             >
-                              {diff >= 0 ? `+${diff.toFixed(1)}` : diff.toFixed(1)} pts
+                              {diff > 0 ? `+${diff.toFixed(1)} pt` : diff < 0 ? `${diff.toFixed(1)} pt` : 'Dans la moyenne'}
                             </span>
                           ) : (
                             <span className="text-muted">—</span>
                           )}
                         </td>
-                        <td className="text-muted" style={{ fontStyle: g.comment ? 'normal' : 'italic' }}>
-                          {g.comment ? `« ${g.comment} »` : 'Aucun commentaire renseigné'}
+                        <td>
+                          <span className="badge badge-neutral">
+                            {g.session_type === 'RATTRAPAGE' ? 'Rattrapage' : 'Principale'}
+                          </span>
+                        </td>
+                        <td>
+                          <div className="text-muted" style={{ fontSize: '0.85rem' }}>
+                            {g.comment ? `« ${g.comment} »` : 'Aucun commentaire'}
+                          </div>
+                        </td>
+                        <td>
+                          {appeal ? (
+                            <div>
+                              <StatusPill status={appeal.status} />
+                              {appeal.reviewer_note && (
+                                <div className="text-muted" style={{ fontSize: '0.75rem', marginTop: '0.2rem' }}>
+                                  Avis : {appeal.reviewer_note}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-muted">—</span>
+                          )}
+                        </td>
+                        <td>
+                          {!appeal ? (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              icon={ScaleIcon}
+                              onClick={() =>
+                                setAppealModal({
+                                  submissionId: g.submission_id,
+                                  resourceTitle: g.resource_title,
+                                  gradeValue: g.value,
+                                })
+                              }
+                            >
+                              Recours
+                            </Button>
+                          ) : (
+                            <span className="badge badge-neutral" style={{ fontSize: '0.75rem' }}>Déposé</span>
+                          )}
                         </td>
                       </tr>
                     );
@@ -648,6 +974,423 @@ export default function Student() {
             </div>
           )}
         </section>
+      )}
+
+      {/* ========================================================= */}
+      {/* TAB 4: UNIFIED DEADLINE CALENDAR & TIMETABLE             */}
+      {/* ========================================================= */}
+      {activeTab === 'calendar' && (
+        <section className="card">
+          <div className="flex-between" style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem', marginBottom: '1.25rem' }}>
+            <div>
+              <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Emploi du Temps Hebdomadaire & Calendrier</h2>
+              <p className="text-muted" style={{ margin: '0.25rem 0 0' }}>
+                Planning des cours magistraux, travaux dirigés, séances en laboratoire et échéances de remise.
+              </p>
+            </div>
+
+            <a
+              href="/api/courses/timetable.ics"
+              download="eduflow-emploi-du-temps.ics"
+              className="btn btn-primary"
+              style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85rem' }}
+            >
+              <CalendarIcon size={16} aria-hidden="true" />
+              Exporter vers iCal (.ics)
+            </a>
+          </div>
+
+          <div className="grid-2">
+            <div>
+              <h3 style={{ fontSize: '1rem', marginBottom: '0.75rem' }}>Séances Hebdomadaires</h3>
+              {timetable.length === 0 ? (
+                <EmptyState
+                  icon={CalendarIcon}
+                  title="Aucune séance planifiée"
+                  description="L'emploi du temps hebdomadaire n'a pas encore été configuré."
+                />
+              ) : (
+                <div style={{ display: 'grid', gap: '0.75rem' }}>
+                  {timetable.map((t) => (
+                    <div
+                      key={t.id}
+                      className="stat-card"
+                      style={{ padding: '0.75rem 1rem' }}
+                    >
+                      <div className="flex-between">
+                        <strong>{t.subject_name || 'Cours'}</strong>
+                        <span className="badge badge-primary">{t.session_type}</span>
+                      </div>
+                      <div className="text-muted" style={{ fontSize: '0.85rem', marginTop: '0.25rem' }}>
+                        {t.day_of_week} • {t.start_time?.slice(0, 5)} - {t.end_time?.slice(0, 5)} • Salle {t.room}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <h3 style={{ fontSize: '1rem', marginBottom: '0.75rem' }}>Prochaines Échéances de TP</h3>
+              <div style={{ display: 'grid', gap: '0.75rem' }}>
+                {resources.filter((r) => r.kind === 'tp' && r.deadline).length === 0 ? (
+                  <p className="text-muted">Aucune échéance de TP à venir.</p>
+                ) : (
+                  resources.filter((r) => r.kind === 'tp' && r.deadline).map((r) => {
+                    const isLate = new Date() > new Date(r.deadline);
+                    return (
+                      <div
+                        key={r.id}
+                        className="stat-card"
+                        style={{ padding: '0.75rem 1rem' }}
+                      >
+                        <div className="flex-between">
+                          <strong>{r.title}</strong>
+                          <StatusPill
+                            status={isLate ? 'LATE' : 'PENDING'}
+                            text={isLate ? 'Expiré' : 'À rendre'}
+                          />
+                        </div>
+                        <div style={{ marginTop: '0.35rem' }}>
+                          <Countdown targetDate={r.deadline} />
+                          <div className="text-muted" style={{ fontSize: '0.8rem', marginTop: '0.15rem' }}>
+                            {new Date(r.deadline).toLocaleString('fr-FR')}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* ========================================================= */}
+      {/* TAB 5: COURSE Q&A FORUM                                  */}
+      {/* ========================================================= */}
+      {activeTab === 'forum' && (
+        <section className="card">
+          <div className="flex-between" style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem', marginBottom: '1.25rem' }}>
+            <div>
+              <h2 style={{ border: 'none', margin: 0, padding: 0 }}>Forum d'Échange & Questions Pédagogiques</h2>
+              <p className="text-muted" style={{ margin: '0.25rem 0 0' }}>
+                Posez vos questions aux enseignants et échangez avec vos camarades de promotion.
+              </p>
+            </div>
+
+            <select
+              value={forumSubjectId}
+              onChange={(e) => setForumSubjectId(e.target.value)}
+              style={{ maxWidth: '250px' }}
+              aria-label="Sélectionner la matière pour le forum"
+            >
+              {subjects.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* New Question Form */}
+          <form onSubmit={postQuestion} style={{ marginBottom: '1.5rem', background: 'var(--bg-subtle)', padding: '1rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
+            <h3 style={{ fontSize: '0.95rem', margin: '0 0 0.5rem' }}>Poser une nouvelle question</h3>
+            <div style={{ display: 'grid', gap: '0.75rem' }}>
+              <input
+                placeholder="Titre de la question (ex: Problème d'allocation mémoire TP2)"
+                value={newQuestion.title}
+                onChange={(e) => setNewQuestion({ ...newQuestion, title: e.target.value })}
+                required
+              />
+              <textarea
+                placeholder="Détaillez votre question ou blocage..."
+                rows={3}
+                value={newQuestion.content}
+                onChange={(e) => setNewQuestion({ ...newQuestion, content: e.target.value })}
+                required
+              />
+              <Button type="submit" variant="primary" icon={FileTextIcon} style={{ justifySelf: 'start' }}>
+                Publier la question
+              </Button>
+            </div>
+          </form>
+
+          {/* Questions List */}
+          <div style={{ display: 'grid', gap: '1rem' }}>
+            {questions.length === 0 ? (
+              <EmptyState
+                icon={FileTextIcon}
+                title="Aucune question posée"
+                description="Soyez le premier à poser une question sur ce cours !"
+              />
+            ) : (
+              questions.map((q) => (
+                <div
+                  key={q.id}
+                  className="card"
+                  style={{ padding: '1rem', border: '1px solid var(--border-color)' }}
+                >
+                  <div className="flex-between">
+                    <h3 style={{ margin: 0, fontSize: '1rem' }}>{q.title}</h3>
+                    <span className="badge badge-neutral" style={{ fontSize: '0.75rem' }}>
+                      {q.answers?.length || 0} réponse(s)
+                    </span>
+                  </div>
+                  <p style={{ margin: '0.5rem 0', fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
+                    {q.content}
+                  </p>
+                  <div className="text-muted" style={{ fontSize: '0.75rem' }}>
+                    Par {q.author_name} • {new Date(q.created_at).toLocaleString('fr-FR')}
+                  </div>
+
+                  {/* Answers */}
+                  {q.answers && q.answers.length > 0 && (
+                    <div style={{ marginTop: '0.75rem', paddingLeft: '1rem', borderLeft: '2px solid var(--primary)' }}>
+                      {q.answers.map((ans) => (
+                        <div key={ans.id} style={{ margin: '0.5rem 0', fontSize: '0.85rem' }}>
+                          <strong>{ans.author_name} : </strong>
+                          <span>{ans.content}</span>
+                          <span className="text-muted" style={{ fontSize: '0.75rem', marginLeft: '0.5rem' }}>
+                            ({new Date(ans.created_at).toLocaleTimeString('fr-FR')})
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div style={{ marginTop: '0.75rem' }}>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setActiveQuestion(activeQuestion?.id === q.id ? null : q)}
+                    >
+                      {activeQuestion?.id === q.id ? 'Fermer' : 'Répondre'}
+                    </Button>
+                  </div>
+
+                  {activeQuestion?.id === q.id && (
+                    <form onSubmit={postAnswer} style={{ marginTop: '0.75rem', display: 'flex', gap: '0.5rem' }}>
+                      <input
+                        placeholder="Votre réponse..."
+                        value={answerContent}
+                        onChange={(e) => setAnswerContent(e.target.value)}
+                        style={{ flex: 1 }}
+                        required
+                      />
+                      <Button type="submit" variant="primary" size="sm">
+                        Envoyer
+                      </Button>
+                    </form>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* ========================================================= */}
+      {/* MOBILE BOTTOM NAVIGATION (Visible only on <= 768px)       */}
+      {/* ========================================================= */}
+      <nav className="student-mobile-nav" aria-label="Navigation mobile principale">
+        <button
+          type="button"
+          className={`student-mobile-nav-item ${activeTab === 'scanner' ? 'active' : ''}`}
+          onClick={() => setActiveTab('scanner')}
+        >
+          <CameraIcon size={20} aria-hidden="true" />
+          <span>Présence</span>
+        </button>
+
+        <button
+          type="button"
+          className={`student-mobile-nav-item ${activeTab === 'assignments' ? 'active' : ''}`}
+          onClick={() => setActiveTab('assignments')}
+        >
+          <ClipboardCheckIcon size={20} aria-hidden="true" />
+          <span>Devoirs</span>
+        </button>
+
+        <button
+          type="button"
+          className={`student-mobile-nav-item ${activeTab === 'grades' ? 'active' : ''}`}
+          onClick={() => setActiveTab('grades')}
+        >
+          <GraduationCapIcon size={20} aria-hidden="true" />
+          <span>Notes</span>
+        </button>
+
+        <button
+          type="button"
+          className={`student-mobile-nav-item ${activeTab === 'calendar' ? 'active' : ''}`}
+          onClick={() => setActiveTab('calendar')}
+        >
+          <CalendarIcon size={20} aria-hidden="true" />
+          <span>Planning</span>
+        </button>
+
+        <button
+          type="button"
+          className={`student-mobile-nav-item ${activeTab === 'forum' ? 'active' : ''}`}
+          onClick={() => setActiveTab('forum')}
+        >
+          <FileTextIcon size={20} aria-hidden="true" />
+          <span>Forum</span>
+        </button>
+      </nav>
+
+      {/* ========================================================= */}
+      {/* MODAL: SCAN OUTCOME (SUCCESS, 410, 409, 403, OFFLINE)    */}
+      {/* ========================================================= */}
+      <ScanOutcomeModal
+        outcome={scanOutcome}
+        onClose={() => setScanOutcome(null)}
+        onRetry={() => {
+          setScanOutcome(null);
+          startCameraScanner();
+        }}
+      />
+
+      {/* ========================================================= */}
+      {/* MODAL: CRYPTOGRAPHIC SUBMISSION RECEIPT                   */}
+      {/* ========================================================= */}
+      <ReceiptModal
+        receipt={receiptModal}
+        onClose={() => setReceiptModal(null)}
+        onCopy={() => {
+          if (receiptModal?.receiptHash) {
+            navigator.clipboard.writeText(receiptModal.receiptHash);
+            setAlert({ type: 'info', text: 'Empreinte SHA-256 copiée dans le presse-papier !' });
+          }
+        }}
+      />
+
+      {/* ========================================================= */}
+      {/* MODAL: ABSENCE JUSTIFICATION                             */}
+      {/* ========================================================= */}
+      {justificationModal && (
+        <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="justification-modal-title">
+          <div className="modal-card" style={{ maxWidth: '500px' }}>
+            <div className="flex-between" style={{ marginBottom: '1rem' }}>
+              <h3 id="justification-modal-title" style={{ margin: 0, fontSize: 'var(--text-lg)' }}>
+                Justifier une Absence
+              </h3>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '0.2rem 0.5rem', minHeight: '32px' }}
+                onClick={() => setJustificationModal(null)}
+                aria-label="Fermer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <p className="text-muted" style={{ fontSize: '0.85rem', margin: '0 0 1rem' }}>
+              Matière : <strong>{justificationModal.subjectName}</strong>
+            </p>
+
+            <form onSubmit={submitJustification} style={{ display: 'grid', gap: '0.85rem' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.25rem' }}>
+                  Motif de l'absence
+                </label>
+                <textarea
+                  required
+                  placeholder="ex: Certificat médical, convocation administrative, raison familiale urgente..."
+                  rows={3}
+                  value={justificationForm.reason}
+                  onChange={(e) => setJustificationForm({ ...justificationForm, reason: e.target.value })}
+                  style={{ width: '100%' }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.25rem' }}>
+                  Pièce justificative (Certificat PDF / Photo)
+                </label>
+                <input
+                  type="file"
+                  onChange={(e) => setJustificationForm({ ...justificationForm, file: e.target.files[0] })}
+                  style={{ width: '100%' }}
+                />
+              </div>
+
+              <div className="flex-between" style={{ marginTop: '0.5rem' }}>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setJustificationModal(null)}
+                >
+                  Annuler
+                </Button>
+                <Button type="submit" variant="primary">
+                  Envoyer la justification
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* MODAL: GRADE APPEAL / RECHECK REQUEST                     */}
+      {/* ========================================================= */}
+      {appealModal && (
+        <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="appeal-modal-title">
+          <div className="modal-card" style={{ maxWidth: '500px' }}>
+            <div className="flex-between" style={{ marginBottom: '1rem' }}>
+              <h3 id="appeal-modal-title" style={{ margin: 0, fontSize: 'var(--text-lg)' }}>
+                Demande de Recours / Révision de Note
+              </h3>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ padding: '0.2rem 0.5rem', minHeight: '32px' }}
+                onClick={() => setAppealModal(null)}
+                aria-label="Fermer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div style={{ background: 'var(--bg-subtle)', padding: '0.75rem', borderRadius: 'var(--radius-sm)', marginBottom: '1rem', fontSize: '0.85rem' }}>
+              <div>Évaluation : <strong>{appealModal.resourceTitle}</strong></div>
+              <div>Note actuelle : <strong>{Number(appealModal.gradeValue).toFixed(1)} / 20</strong></div>
+            </div>
+
+            <form onSubmit={submitGradeAppeal} style={{ display: 'grid', gap: '0.85rem' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.25rem' }}>
+                  Motif précis de la contestation / révision
+                </label>
+                <textarea
+                  required
+                  placeholder="Expliquez poliment les éléments du barème ou du corrigé que vous souhaitez faire réexaminer..."
+                  rows={4}
+                  value={appealForm.reason}
+                  onChange={(e) => setAppealForm({ ...appealForm, reason: e.target.value })}
+                  style={{ width: '100%' }}
+                />
+              </div>
+
+              <div className="flex-between" style={{ marginTop: '0.5rem' }}>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setAppealModal(null)}
+                >
+                  Annuler
+                </Button>
+                <Button type="submit" variant="primary">
+                  Soumettre le recours
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </>
   );
