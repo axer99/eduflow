@@ -50,3 +50,9 @@ scripts/generate_steel_blue_presentation.py
 **/.impeccable/live/deferred-svelte-component-accepts.json
 **/.impeccable/live/*.png
 # impeccable-ignore-end
+
+.agent/
+.impeccable/
+AGENTS.md
+PRODUCT.md
+PROGRESS.md
