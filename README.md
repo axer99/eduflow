@@ -1,83 +1,146 @@
-# EduFlow — plateforme pédagogique répartie
+# EduFlow — Distributed Academic Platform
 
-Student ↔ teacher platform: courses/TP publication, QR-code attendance, TP submissions with versioning and late detection, grades,
-notifications and at-risk detection. Event-driven services, one database per service, transactional outbox, idempotent consumers.
+> A fault-tolerant, event-driven teaching and academic management platform (**Student ↔ Teacher ↔ Admin**), built for the *Applications réparties* module at **ISLAIB Béja**.
 
-## Ubuntu setup (once)
-```bash
-bash scripts/setup-ubuntu.sh   # installs make, git, curl, Node 20, Docker Engine + Compose; warns about busy ports
-# log out and in again if it added you to the docker group, then:
-make env && make up && make smoke
-```
+EduFlow replaces fragmented academic workflows with a unified web application backed by **8 isolated microservices**, **1 PostgreSQL database per service**, **RabbitMQ event choreography**, **transactional outbox**, **idempotent consumers**, **Redis-backed rotating QR attendance**, **MinIO presigned object storage**, and an **explainable at-risk student detection engine**.
 
-## Quick start
-```bash
-make env        # creates .env from .env.example (change the secrets!)
-make up         # docker compose up --build -d
-make smoke      # end-to-end check through the gateway
-```
-| What | URL |
+---
+
+## Key Features
+
+### Student Space
+- **Dashboard & Timetable**: View active courses, upcoming deadlines, recent grades, and attendance summary.
+- **Dynamic QR Attendance**: Scan classroom QR codes (rotated every 15s in Redis) with instant validation and anti-proxy checks.
+- **Assignments & Versioning**: Submit TP/TD files directly to MinIO via presigned URLs with automatic versioning, late detection, and timestamped receipts.
+- **Grades & Appeals**: Track grades (0–20), class averages, rubrics, and submit grade appeal requests.
+- **Course Forum & Real-Time Notifications**: Ask public/private questions and receive live WebSocket + email notifications.
+
+### Teacher Space
+- **Course & Resource Publishing**: Upload course materials, TDs, and TPs with deadlines.
+- **Live QR Projector Mode**: Fullscreen classroom attendance projector with automatic 15s token rotation and manual attendance overrides.
+- **Grading & Feedback**: Grade student submissions with rubrics, comments, and appeal resolution.
+- **At-Risk Alerts**: Monitor students flagged by the Risk Service with explainable indicators and record interventions.
+
+### Administration Space
+- **User & Academic Structure Management**: Manage students, teachers, groups, subjects, and enrollments.
+- **System Supervision**: Monitor service health (`/health/all`), outbox status, and platform metrics via Prometheus & Grafana.
+
+---
+
+## Distributed Architecture & Resilience
+
+![EduFlow Architecture](docs/diagrams/fig3_1_arch.png)
+
+EduFlow is built around strict distributed-systems invariants:
+- **Database per Service**: 8 isolated PostgreSQL databases (`auth_db`, `course_db`, `resource_db`, `attendance_db`, `submission_db`, `grade_db`, `notification_db`, `risk_db`) — zero cross-database queries.
+- **Asynchronous Choreography**: Services never make direct business REST calls to each other. They communicate exclusively via **RabbitMQ** (`edu.events` topic exchange) and maintain **local read models**.
+- **Transactional Outbox**: Business writes and outgoing events (`events_outbox`) commit in the same PostgreSQL transaction; a background publisher delivers them when the broker is available.
+- **Idempotent Consumers**: Every consumer deduplicates messages via `processed_events` inside the same database transaction as its side effect.
+- **Retry & Dead-Letter Queues**: Exponential TTL retry queues (`retry.5s`, `retry.30s`, `retry.2m`) and DLQ (`edu.dead`).
+- **Circuit Breakers & Graceful Degradation**: Opossum circuit breakers at the API Gateway; optional services (`notification-service`, `risk-service`) can go down without affecting core academic operations.
+- **Zero-Proxy File Transfers**: Clients upload/download directly to/from **MinIO** using short-lived presigned URLs.
+
+---
+
+## Microservices & Tech Stack
+
+| Service | Port | Stack | Database | Responsibility |
+|---|---|---|---|---|
+| `frontend` | `5173` | React 18, Vite, Nginx | — | Single-page web app (Student, Teacher, Admin) |
+| `api-gateway` | `8080` | Node 20, Express, Opossum | — | JWT verification, routing, rate limiting, `/health/all`, `/docs` |
+| `auth-service` | `3001` | Node 20, Express, JWT, bcrypt | `auth_db` | Authentication, user accounts, RBAC (`student`, `teacher`, `admin`) |
+| `course-service` | `3002` | Node 20, Express | `course_db` | Subjects, groups, rosters, announcements, Q&A forum |
+| `resource-service` | `3003` | Node 20, Express, MinIO, cron | `resource_db` | Course/TD/TP materials and deadline reminders |
+| `attendance-service` | `3004` | Node 20, Express, Redis | `attendance_db` | Attendance sessions, rotating QR tokens, double-scan guard |
+| `submission-service` | `3005` | Node 20, Express, MinIO | `submission_db` | Versioned TP submissions, late detection, receipts |
+| `grade-service` | `3006` | Node 20, Express | `grade_db` | Grading (0–20), averages, grade appeals |
+| `notification-service` | `3007` | Node 20, Socket.IO, Nodemailer | `notification_db` | Real-time WebSocket notifications & email dispatch |
+| `risk-service` | `8000` | Python, FastAPI, asyncpg, aio-pika | `risk_db` | Event-driven dropout risk scoring (`rules` / `ml`) & alerts |
+
+**Infrastructure**: PostgreSQL 16 · RabbitMQ 3 · Redis 7 · MinIO · Mailpit · Prometheus · Grafana
+
+---
+
+## Screenshots
+
+| Login | Student Dashboard |
 |---|---|
-| Frontend | http://localhost:5173 |
-| API gateway (+ `/health/all`) | http://localhost:8080 |
-| RabbitMQ management | http://localhost:15672 (user/password from `.env`) |
-| MinIO console | http://localhost:9001 |
-| Mailpit (test e-mails) | http://localhost:8025 |
+| ![Login](docs/screens/01_login.png) | ![Student Dashboard](docs/screens/02_student.png) |
 
-First login: `ADMIN_EMAIL` / `ADMIN_PASSWORD` from `.env` (default `admin@eduflow.local` / `ChangeMe123!`) — the admin then creates teachers, students, a group, a subject, and links the group to the subject.
+| Teacher Space | Admin Space |
+|---|---|
+| ![Teacher Space](docs/screens/03_teacher.png) | ![Admin Space](docs/screens/04_admin.png) |
 
-## Let Antigravity work alone (autopilot)
-1. Unzip, open the `eduflow/` folder in Antigravity. 2. Paste the one-line prompt from `AUTOPILOT_PROMPT.md`. 3. Wait.
-The agent prepares the machine (Docker, Node, `.env`, the Impeccable design skill), then builds all phases, committing as it goes and logging real evidence in `PROGRESS.md`.
-It stops only when it needs you (for example a sudo password); the exact action is written under "Needs human" in `PROGRESS.md`. To resume, paste the same line in a new conversation.
-Tip: in Antigravity's settings allow the agent to run terminal commands without asking each time, otherwise it will pause for approvals.
+---
 
-## Design with Impeccable
-The UI is designed with [Impeccable](https://github.com/pbakaus/impeccable) (a design skill for coding agents). It is **not vendored** in this repo: install it with its own installer so hooks and updates work.
+## Quick Start
+
+### Prerequisites
+- Docker & Docker Compose
+- `make`, `curl`, `git` (on Ubuntu, you can run `bash scripts/setup-ubuntu.sh` once)
+
+### Run the Platform
 ```bash
-make design-install          # (autopilot does this for you) = npx impeccable install  -> choose "Google Antigravity" (project scope), accept the design hook, reload the IDE
-# in the agent chat:
-/impeccable init             # reads the drafted PRODUCT.md and confirms it
-/impeccable document         # after the first UI exists: writes DESIGN.md
-make design-check            # deterministic slop scan, also usable in CI
-```
-Privacy note: at the start of a new design Impeccable fetches visual directions from impeccable.style; `npx impeccable telemetry off` stops the anonymous usage record. Review the installed hook before unattended runs.
+# 1. Create .env from template (edit secrets if needed)
+make env
 
-## Layout
-```
-api-gateway/            JWT check, routing, rate limit, /health/all
-services/               auth · course · resource · attendance · submission · grade · notification (Node.js)
-risk-service/           FastAPI: event-fed risk score (rules, unit-tested)
-shared/node-common/     outbox, idempotent consumer, resilient broker, storage, bootstrap
-frontend/               React + Vite (skeleton, to be designed)
-infra/postgres/         creates one database per service
-scripts/  tests/        smoke + fault injection · k6
-docs/                   events, API, architecture, report diagrams
-AGENTS.md  PRODUCT.md  ANTIGRAVITY_PROMPT.md  .agent/
+# 2. Build and start all containers
+make up
+
+# 3. Run end-to-end smoke check through the API Gateway
+make smoke
 ```
 
-## Status (honest & fully verified)
-**100% of Phases Completed and Empirically Verified (Phases 0, 1, 2, 4, 3, 5, 6)**.
+### Service URLs
+| Service | URL |
+|---|---|
+| **Frontend** | http://localhost:5173 |
+| **API Gateway & Health** | http://localhost:8080/health/all |
+| **Swagger / OpenAPI Docs** | http://localhost:8080/docs |
+| **RabbitMQ Management** | http://localhost:15672 |
+| **MinIO Console** | http://localhost:9001 |
+| **Mailpit (Test Emails)** | http://localhost:8025 |
+| **Prometheus / Grafana** | http://localhost:9090 · http://localhost:3000 |
 
-- **Phase 0 (Boots End-to-End)** : All 17 Docker containers healthy (`docker compose ps`), `GET http://localhost:8080/health/all` returns `"ok"` across all 8 microservices and gateway. End-to-end `make smoke` green.
-- **Phase 1 (Backend Completeness & Contracts)** : Teacher ownership verified via `subject.created` and local read models. OpenAPI 3.0 specs and interactive Swagger UI at `/docs`. Pagination, `x-request-id` tracing, and `{ error, details? }` error standardization. 8/8 integration scenarios pass.
-- **Phase 2 (Resilience & Fault Invariants)** : TTL retry queues (`retry.5s`, `retry.30s`, `retry.2m`) and DLQ (`edu.dead`) implemented. Opossum circuit breakers on all upstream routes. Outbox hygiene (7-day purge and `/outbox/stats` monitoring). Automated fault suite (`scripts/fault-auto.sh`) passed 9/9 empirical scenarios in real conditions (`docs/fault-injection-results.md`).
-- **Phase 4 (Risk Service Hardening)** : Rule-based explainable heuristics preserved in `app/scoring.py`. Optional ML model in `app/ml_scoring.py` trained with Scikit-Learn Logistic Regression on 1500 synthetic student profiles (`risk-service/data/synthetic_students.csv`). Dual-mode `RISK_MODE=rules|ml` verified with 16/16 unit tests.
-- **Phase 3 (Frontend with Impeccable Design)** : Designed with Impeccable system tokens (`DESIGN.md`). Zero design-slop findings (`make design-check`). Features classroom QR projector with live 30s countdown bar, camera QR scanner with `html5-qrcode` and 200/410/409/403 alerts, direct MinIO submission, and admin supervision grid. Full-page screenshots in `docs/screens/`.
-- **Phase 5 (Observability & CI)** : Prometheus scraping all 8 microservices and gateway with 9/9 targets up. Pre-provisioned Grafana dashboard (`infra/grafana/dashboards/eduflow-overview.json`). Multi-stage GitHub Actions CI workflow in `.github/workflows/ci.yml`.
-- **Phase 6 (Report Evidence & Final Report)** : Complete evidence in `docs/report-evidence/` (architecture topology, fault summaries, deviation catalog). k6 load test (`tests/k6/deadline-burst.js`) with 50 VUs executed: 5 502 requests, 0.00% error rate, **p95 latency = 6.27 ms** (SLA < 300 ms). Complete [`FINAL_REPORT.md`](FINAL_REPORT.md) written including a 5-minute live demo guide.
+Default admin credentials (from `.env`): `admin@eduflow.local` / `ChangeMe123!`
 
-| Area | State | Evidence |
-|---|---|---|
-| **Architecture Répartie & Invariants** | 100% Vérifié | 8 bases PostgreSQL isolées, 0 requêtes croisées, outbox transactionnel |
-| **Résilience & Tolérance aux Pannes** | 100% Vérifié | 9/9 scénarios FT passés en conditions réelles (`docs/fault-injection-results.md`) |
-| **Sécurité & Contrôle d'Accès** | 100% Vérifié | JWT HS256 vérifié à la passerelle et aux services, vérification de propriété |
-| **Interface Utilisateur (Design System)** | 100% Conforme | `make design-check` 0 finding, captures `docs/screens/`, `DESIGN.md` |
-| **Observabilité & CI** | 100% Opérationnel | Prometheus (9090), Grafana (3000), `.github/workflows/ci.yml` |
-| **Test de Charge (k6)** | 100% Conforme | 50 VUs, 5 502 reqs, 0% erreur, latence p95 = 6.27 ms |
-| **Documentation & Rapport Final** | 100% Terminé | `FINAL_REPORT.md`, `docs/report-evidence/`, Swagger UI `/docs` |
+---
 
-## Troubleshooting
-- `make clean` removes volumes (databases are re-created from `infra/postgres/init-databases.sh` on a fresh volume only).
-- Uploads fail from the browser: `MINIO_PUBLIC_URL` must be the address the **browser** uses (default `http://localhost:9000`).
-- A service shows `degraded` in `/health/all`: its database is fine but RabbitMQ is unreachable; writes still work (outbox).
+## Testing & Fault-Tolerance Verification
+
+```bash
+# Unit & integration tests (Node + Python + end-to-end)
+make test
+
+# Automated fault-injection suite (broker down, service crash, DB/Redis failure, outbox recovery)
+make fault-auto
+
+# Design & accessibility check on frontend
+make design-check
+```
+
+- **Fault-Injection Results**: [docs/fault-injection-results.md](docs/fault-injection-results.md) (9/9 scenarios verified)
+- **Load Test (k6)**: 50 VUs, 5,502 requests, 0.00% errors, **6.27 ms p95 latency** (`tests/k6/deadline-burst.js`)
+
+---
+
+## Repository Structure
+
+```
+eduflow/
+├── api-gateway/           # Express gateway, JWT check, rate limiting, circuit breakers
+├── services/              # 7 Node.js business microservices
+├── risk-service/          # Python FastAPI risk scoring service
+├── shared/node-common/    # Shared outbox, idempotency, RabbitMQ, MinIO, bootstrap
+├── frontend/              # React + Vite SPA
+├── infra/                 # Postgres init, Prometheus, Grafana dashboards & alerts
+├── scripts/               # Smoke tests, fault-injection scripts, demo seeding
+├── tests/                 # Integration tests and k6 load tests
+└── docs/                  # API docs, OpenAPI specs, event catalog, diagrams, screenshots
+```
+
+## Documentation
+- [Architecture Overview](docs/architecture.md)
+- [Event Catalog (`edu.events`)](docs/events.md)
+- [HTTP API Reference](docs/api.md)
+- [Final Technical Report](FINAL_REPORT.md)

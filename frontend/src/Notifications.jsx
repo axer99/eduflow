@@ -13,7 +13,7 @@ export default function Notifications() {
     return () => socket.disconnect();
   }, []);
   return (
-    <section>
+    <section className="card">
       <h2>Notifications ({items.filter((n) => !n.read_at).length} non lues)</h2>
       {items.length === 0 && <p className="muted">Aucune notification pour le moment.</p>}
       <ul>{items.slice(0, 8).map((n) => <li key={n.id}><strong>{n.title}</strong> — {n.body}</li>)}</ul>

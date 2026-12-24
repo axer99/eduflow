@@ -141,9 +141,174 @@ paths:
       responses:
         '204':
           description: Member removed and roster.updated emitted
+  /academic-years:
+    get:
+      summary: List academic years
+      operationId: listAcademicYears
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: List of academic years
+    post:
+      summary: Create academic year (admin)
+      operationId: createAcademicYear
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                startDate: { type: string, format: date }
+                endDate: { type: string, format: date }
+      responses:
+        '201':
+          description: Academic year created
+  /academic-years/{id}/rollover:
+    put:
+      summary: Rollover / archive academic year and create next year
+      operationId: rolloverAcademicYear
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Year archived and next academic year initiated
+  /semesters:
+    get:
+      summary: List semesters
+      operationId: listSemesters
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: List of semesters
+    post:
+      summary: Create semester
+      operationId: createSemester
+      security:
+        - BearerAuth: []
+      responses:
+        '201':
+          description: Semester created
+  /tracks:
+    get:
+      summary: List university tracks / filières
+      operationId: listTracks
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: List of tracks
+    post:
+      summary: Create track
+      operationId: createTrack
+      security:
+        - BearerAuth: []
+      responses:
+        '201':
+          description: Track created
+  /courses/timetable:
+    get:
+      summary: List weekly course timetables
+      operationId: listTimetable
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: List of scheduled sessions
+    post:
+      summary: Schedule weekly course session
+      operationId: createTimetableSlot
+      security:
+        - BearerAuth: []
+      responses:
+        '201':
+          description: Scheduled session slot created
+  /courses/timetable.ics:
+    get:
+      summary: Export schedule to standard RFC-5545 iCalendar file
+      operationId: exportTimetableIcs
+      responses:
+        '200':
+          description: iCalendar (.ics) file
+  /courses/{subjectId}/forum:
+    get:
+      summary: Get course Q&A discussion board questions
+      operationId: getCourseForum
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: subjectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: List of forum questions with answers
+    post:
+      summary: Post a question on course forum
+      operationId: postForumQuestion
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: subjectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, content]
+              properties:
+                title: { type: string }
+                content: { type: string }
+      responses:
+        '201':
+          description: Question published
+  /courses/{subjectId}/forum/{questionId}/answers:
+    post:
+      summary: Post an answer to a forum question
+      operationId: postForumAnswer
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: subjectId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: questionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content: { type: string }
+      responses:
+        '201':
+          description: Answer posted
 components:
   securitySchemes:
     BearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
+

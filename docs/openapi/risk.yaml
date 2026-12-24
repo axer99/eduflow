@@ -31,6 +31,12 @@ paths:
                   reasons:
                     type: array
                     items: { type: string }
+                  explanation:
+                    type: object
+                    description: Explainable scoring breakdown (drivers, confidence, interventions)
+                  actionable_insights:
+                    type: object
+                    description: LMD attendance elimination margin, target grade, and French recommendations
   /groups/{id}:
     get:
       summary: Get ranked student risk list for a group (teacher or admin)
@@ -45,9 +51,59 @@ paths:
       responses:
         '200':
           description: Ranked list of students with risk scores
+  /config:
+    get:
+      summary: Get dynamic risk engine thresholds configuration
+      operationId: getRiskConfig
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Risk configuration
+    put:
+      summary: Update risk engine thresholds (admin)
+      operationId: updateRiskConfig
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                max_unexcused_absences: { type: integer }
+                passing_grade_threshold: { type: number }
+                absence_weight: { type: number }
+                grade_weight: { type: number }
+      responses:
+        '200':
+          description: Risk configuration updated
+  /intervene:
+    post:
+      summary: 1-click teacher/admin pedagogical intervention
+      operationId: sendIntervention
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [studentId, subjectId, type, message]
+              properties:
+                studentId: { type: string, format: uuid }
+                subjectId: { type: string, format: uuid }
+                type: { type: string, enum: [WARNING, CONVOCATION] }
+                message: { type: string }
+      responses:
+        '201':
+          description: Intervention sent and event emitted
 components:
   securitySchemes:
     BearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
+

@@ -1,6 +1,10 @@
 const { randomUUID } = require('crypto');
 const { sleep } = require('./config');
-const makeEnvelope = (type, data) => ({ id: randomUUID(), type, occurredAt: new Date().toISOString(), version: 1, data });
+const { getTraceContext } = require('./trace-context');
+const makeEnvelope = (type, data) => {
+  const trace = getTraceContext(); // set when emitted inside a traced request / consumed event
+  return { id: randomUUID(), type, occurredAt: new Date().toISOString(), version: 1, data, ...(trace ? { trace } : {}) };
+};
 
 // Call INSIDE the business transaction: the event commits (or rolls back) together with the data.
 async function addEvent(client, type, data) {

@@ -28,7 +28,7 @@ EduFlow est une plateforme pédagogique distribuée (étudiant ↔ enseignant) c
 - **Modèles de lecture locaux (Invariant 2)** : Les services maintiennent des copies locales (`rosters`, `subjects`, `tps`, `resources_local`, `submissions_local`) alimentées de manière réactive par les événements RabbitMQ.
 - **Outbox transactionnel (Invariant 3 & 5)** : Vérifié dans le scénario FT1 et le test d'intégration 6. Lorsqu'une écriture HTTP survient alors que RabbitMQ est coupé, l'enregistrement SQL réussit (HTTP 201) et l'événement est conservé à l'état `PENDING`.
 - **Consommateur idempotent (Invariant 4)** : Validé dans le scénario FT7 et le test d'intégration 6 (`ON CONFLICT DO NOTHING` sur `processed_events`).
-- **Assiduité par Code QR dynamique (Invariant 7)** : Jeton partagé dans Redis (TTL 30 secondes) renouvelé automatiquement. Rejet des jetons expirés (HTTP 410) et prévention du double scan par contrainte d'unicité PostgreSQL `UNIQUE(session_id, student_id)` (HTTP 409).
+- **Assiduité par Code QR dynamique (Invariant 7)** : Jeton partagé dans Redis (TTL 15 secondes) renouvelé automatiquement. Rejet des jetons expirés (HTTP 410) et prévention du double scan par contrainte d'unicité PostgreSQL `UNIQUE(session_id, student_id)` (HTTP 409).
 - **Stockage d'objets MinIO (Invariant 8)** : Flux validé de bout en bout (upload-url → PUT MinIO direct → confirm → download presigned GET).
 
 ### B. Résultats des Suites de Tests Automatisées
@@ -61,6 +61,10 @@ EduFlow est une plateforme pédagogique distribuée (étudiant ↔ enseignant) c
    - L'interface actuelle est intégralement rédigée en **français** avec une typographie soignée et accessible, respectant la convention produit d'ISLAIB Béja.
 2. **Seuil du Rate Limiter pour Tests de Charge Monosource** :
    - Par défaut, la passerelle API applique un limiteur de sécurité par adresse IP (600 req/min). Lors de l'exécution du test de charge simulant 50 étudiants depuis une seule machine hôte, ce limiteur entrait en action. Il a été rendu configurable via `RATE_LIMIT_MAX` (ajusté à 20 000 req/min) sans altérer la sécurité stricte sur l'authentification (20 req/min).
+3. **Émargement par Procuration (Proxy Attendance)** :
+   - Le jeton QR dynamique est partagé pour l'ensemble de la séance pendant 15 secondes : un étudiant présent en salle peut transmettre le jeton à un camarade absent dans cette fenêtre. L'adresse IP (`client_ip`) est enregistrée en base pour audit mais n'est pas restreinte au sous-réseau du campus ni limitée à une IP unique par scan.
+4. **Stockage du JWT côté Client (`localStorage`)** :
+   - Le jeton JWT est stocké dans `localStorage` sans mécanisme de refresh token ni liste de révocation côté serveur (hors expiration `JWT_EXPIRES_IN`). En contrepartie, les en-têtes de sécurité HTTP (CSP, `X-Frame-Options`, `X-Content-Type-Options`) sont appliqués par le serveur Nginx frontal.
 
 ---
 
@@ -98,8 +102,8 @@ docker compose --profile observability up -d
 2. Sélectionner la matière *"Applications Réparties & Microservices"*.
 3. Cliquer sur **Ouvrir la séance de présence** :
    - Observer la projection du code QR en haute définition.
-   - Montrer la **barre de compte à rebours animée de 30 secondes** qui matérialise l'expiration du jeton Redis.
-   - Expliquer au jury le principe : le jeton est éphémère (TTL 30 s), non consommable à la lecture, empêchant les étudiants absents de scanner une photo prise plus tôt.
+   - Montrer la **barre de compte à rebours animée de 15 secondes** qui matérialise l'expiration du jeton Redis.
+   - Expliquer au jury le principe : le jeton est éphémère (TTL 15 s), non consommable à la lecture, empêchant les étudiants absents de scanner une photo prise plus tôt.
 
 ### Minute 3 : Workflow Étudiant, Scan Caméra & Rendu de TP (2:00 - 3:00)
 1. Ouvrir une fenêtre de navigation privée sur `http://localhost:5173` et se connecter comme étudiant (`etudiant.salem@islaib.tn` / `Passw0rd!`).

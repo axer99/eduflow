@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import { Html5Qrcode } from 'html5-qrcode';
-import { api, uploadFile, getSession, queueOfflineScan, flushOfflineScans, getOfflineScans } from '../api.js';
+import { api, uploadFile, getSession } from '../api.js';
 import Button from '../components/Button.jsx';
 import Card from '../components/Card.jsx';
 import StatusPill from '../components/StatusPill.jsx';
@@ -10,6 +10,7 @@ import ErrorMessage from '../components/ErrorMessage.jsx';
 import StudentHero from '../components/student/StudentHero.jsx';
 import ScanOutcomeModal from '../components/student/ScanOutcomeModal.jsx';
 import ReceiptModal from '../components/student/ReceiptModal.jsx';
+import PdfPreviewModal from '../components/student/PdfPreviewModal.jsx';
 import {
   CameraIcon,
   ClipboardCheckIcon,
@@ -45,11 +46,15 @@ export default function Student() {
   // Active tab: 'scanner' | 'assignments' | 'grades' | 'calendar' | 'forum'
   const [activeTab, setActiveTab] = useState('scanner');
   const [alert, setAlert] = useState(null);
+  const [loading, setLoading] = useState(true);
   const [uploadingId, setUploadingId] = useState(null);
   const [resourceFilter, setResourceFilter] = useState('all');
+  const [subjectFilter, setSubjectFilter] = useState('all');
+  const [mySubmissions, setMySubmissions] = useState([]);
 
   // Modals
   const [receiptModal, setReceiptModal] = useState(null);
+  const [pdfPreview, setPdfPreview] = useState(null);
   const [scanOutcome, setScanOutcome] = useState(null);
   const [justificationModal, setJustificationModal] = useState(null);
   const [justificationForm, setJustificationForm] = useState({ reason: '', certificateUrl: '', file: null });
@@ -57,60 +62,63 @@ export default function Student() {
   const [appealForm, setAppealForm] = useState({ reason: '' });
   const [binomeSelection, setBinomeSelection] = useState({});
 
-  // Forum State
+  // Forum & Announcements State
   const [forumSubjectId, setForumSubjectId] = useState('');
+  const [announcements, setAnnouncements] = useState([]);
   const [questions, setQuestions] = useState([]);
-  const [newQuestion, setNewQuestion] = useState({ title: '', content: '' });
+  const [newQuestion, setNewQuestion] = useState({ title: '', content: '', visibility: 'public' });
   const [activeQuestion, setActiveQuestion] = useState(null);
   const [answerContent, setAnswerContent] = useState('');
 
   // Scanner state
   const [manualScan, setManualScan] = useState({ sessionId: '', token: '' });
   const [isScanning, setIsScanning] = useState(false);
-  const [offlineScansCount, setOfflineScansCount] = useState(0);
   const qrScannerRef = useRef(null);
 
   const loadData = () => {
-    api('/subjects').then((s) => {
-      setSubjects(s);
-      if (s.length > 0 && !forumSubjectId) setForumSubjectId(s[0].id);
-    }).catch(() => {});
-
-    api('/resources').then(setResources).catch(() => {});
-    api('/grades/me').then(setGrades).catch(() => {});
-    api('/attendance/me').then(setAttendance).catch(() => {});
-    api('/attendance/justifications').then(setJustifications).catch(() => {});
-    api('/grades/appeals').then(setAppeals).catch(() => {});
-    api('/courses/timetable').then(setTimetable).catch(() => []);
-
-    if (studentId) {
-      api(`/risk/students/${studentId}`).then(setRiskInsight).catch(() => {});
-    }
-
-    api('/auth/users').then((users) => {
-      if (Array.isArray(users)) {
-        setClassStudents(users.filter((u) => u.role === 'student' && u.id !== studentId));
-      }
-    }).catch(() => {});
-
-    setOfflineScansCount(getOfflineScans().length);
+    setLoading(true);
+    const reqs = [
+      api('/subjects').then((s) => {
+        setSubjects(s);
+        if (s.length > 0 && !forumSubjectId) setForumSubjectId(s[0].id);
+      }),
+      api('/resources').then(setResources),
+      api('/submissions/mine').then((rows) => setMySubmissions(Array.isArray(rows) ? rows : [])),
+      api('/grades/me').then(setGrades),
+      api('/attendance/me').then(setAttendance),
+      api('/attendance/justifications').then(setJustifications),
+      api('/grades/appeals').then(setAppeals),
+      api('/courses/timetable').then(setTimetable),
+      studentId ? api(`/risk/students/${studentId}`).then(setRiskInsight) : Promise.resolve(),
+      api('/auth/users').then((users) => {
+        if (Array.isArray(users)) {
+          setClassStudents(users.filter((u) => u.role === 'student' && u.id !== studentId));
+        }
+      }),
+    ];
+    Promise.allSettled(reqs).finally(() => setLoading(false));
   };
 
   useEffect(() => {
     loadData();
-    const handleOnline = () => {
-      flushOfflineScans((count) => {
-        setAlert({ type: 'success', text: `${count} présence(s) hors-ligne synchronisée(s) avec succès !` });
-        loadData();
-      });
-    };
-    window.addEventListener('online', handleOnline);
-    return () => window.removeEventListener('online', handleOnline);
   }, []);
+
+  useEffect(() => {
+    if (!justificationModal && !appealModal) return;
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setJustificationModal(null);
+        setAppealModal(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [justificationModal, appealModal]);
 
   useEffect(() => {
     if (forumSubjectId) {
       api(`/courses/${forumSubjectId}/forum`).then(setQuestions).catch(() => setQuestions([]));
+      api(`/courses/${forumSubjectId}/announcements`).then(setAnnouncements).catch(() => setAnnouncements([]));
     }
   }, [forumSubjectId]);
 
@@ -120,6 +128,15 @@ export default function Student() {
       window.open(url, '_blank');
     } catch (e) {
       setAlert({ type: 'danger', text: `Échec du téléchargement : ${e.message}` });
+    }
+  };
+
+  const previewPdf = async (r) => {
+    try {
+      const { url, fileName } = await api(`/resources/${r.id}/download?inline=1`);
+      setPdfPreview({ resource: r, url, title: r.title, fileName: fileName || r.fileName });
+    } catch (e) {
+      setAlert({ type: 'danger', text: `Impossible d'ouvrir l'aperçu PDF : ${e.message}` });
     }
   };
 
@@ -164,15 +181,14 @@ export default function Student() {
   const processAttendanceScan = async (sessionId, token) => {
     setAlert(null);
     if (!navigator.onLine) {
-      queueOfflineScan({ sessionId, token });
-      setOfflineScansCount(getOfflineScans().length);
+      // The QR token lives 15 s, so a scan cannot be replayed later: say so instead of promising a sync.
       setScanOutcome({
         type: 'offline',
-        title: 'Émargement enregistré hors-ligne',
-        message: 'Connexion réseau indisponible. Votre signature a été placée en file d’attente locale chiffrée.',
-        hint: 'Vos émargements locaux seront synchronisés automatiquement dès le rétablissement du réseau.',
+        title: 'Présence non enregistrée',
+        message: 'Connexion réseau indisponible : votre présence n’a pas été transmise.',
+        hint: 'Le code QR change toutes les 15 secondes et ne peut pas être validé plus tard. Reconnectez-vous, puis scannez le code actuellement affiché.',
         timestamp: new Date().toLocaleTimeString('fr-FR'),
-        canRetry: false,
+        canRetry: true,
       });
       if (isScanning) stopCameraScanner();
       return;
@@ -330,10 +346,15 @@ export default function Student() {
         method: 'POST',
         body: newQuestion,
       });
-      setNewQuestion({ title: '', content: '' });
+      setNewQuestion({ title: '', content: '', visibility: 'public' });
       const q = await api(`/courses/${forumSubjectId}/forum`);
       setQuestions(q);
-      setAlert({ type: 'success', text: 'Votre question a été publiée sur le forum du cours.' });
+      setAlert({
+        type: 'success',
+        text: newQuestion.visibility === 'private'
+          ? 'Votre message privé a été envoyé à l’enseignant.'
+          : 'Votre question a été publiée sur le forum du cours.',
+      });
     } catch (err) {
       setAlert({ type: 'danger', text: `Erreur forum : ${err.message}` });
     }
@@ -359,58 +380,68 @@ export default function Student() {
   };
 
   const filteredResources = resources.filter((r) => {
-    if (resourceFilter === 'tp') return r.kind === 'tp';
-    if (resourceFilter === 'course') return r.kind === 'course';
+    if (resourceFilter === 'tp' && r.kind !== 'tp') return false;
+    if (resourceFilter === 'td' && r.kind !== 'td') return false;
+    if (resourceFilter === 'course' && r.kind !== 'course') return false;
+    if (subjectFilter !== 'all' && r.subject_id !== subjectFilter && r.subjectId !== subjectFilter) return false;
     return true;
   });
 
+  const latestSubmissionByResource = {};
+  for (const sub of mySubmissions) {
+    const rid = sub.resource_id || sub.resourceId;
+    if (!rid) continue;
+    const prev = latestSubmissionByResource[rid];
+    if (!prev || Number(sub.version) > Number(prev.version)) {
+      latestSubmissionByResource[rid] = sub;
+    }
+  }
+
   const tpsCount = resources.filter((r) => r.kind === 'tp').length;
+  const tdsCount = resources.filter((r) => r.kind === 'td').length;
+  const coursesCount = resources.filter((r) => r.kind === 'course').length;
 
   // Find active open session if any
   const openSession = attendance?.records?.find((r) => !r.closed_at);
 
-  // Find nearest upcoming TP deadline
-  const upcomingTps = resources
-    .filter((r) => r.kind === 'tp' && r.deadline)
-    .sort((a, b) => new Date(a.deadline) - new Date(b.deadline));
-  const nearestTp = upcomingTps.find((r) => new Date(r.deadline) > new Date()) || upcomingTps[0];
+  // TPs still to hand in: deadline ahead and no submission from me yet
+  const pendingTps = resources
+    .filter((r) => r.kind === 'tp' && r.deadline && new Date(r.deadline) > new Date() && !latestSubmissionByResource[r.id])
+    .sort((a, b) => new Date(a.deadline) - new Date(b.deadline))
+    .slice(0, 3);
+
+  // Last published grades (newest first when the API gives a date, otherwise API order)
+  const latestGrades = (grades?.grades || []).slice(0, 3);
 
   return (
     <>
       {alert && (
-        <div className={`alert alert-${alert.type}`} role="status">
+        <div className={`alert alert-${alert.type} flex-between`} role="status">
           <span>{alert.text}</span>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            style={{ padding: '0.15rem 0.5rem', minHeight: '28px', marginLeft: '0.75rem' }}
+            onClick={() => setAlert(null)}
+            aria-label="Fermer le message"
+          >
+            ✕
+          </button>
         </div>
       )}
 
-      {/* Offline Sync Banner */}
-      {offlineScansCount > 0 && (
-        <div className="alert alert-warning flex-between" style={{ marginBottom: '1rem' }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-            <AlertTriangleIcon size={16} aria-hidden="true" />
-            {offlineScansCount} émargement(s) en attente de synchronisation locale.
-          </span>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() =>
-              flushOfflineScans((c) => {
-                setAlert({ type: 'success', text: `${c} émargement(s) synchronisé(s) !` });
-                loadData();
-              })
-            }
-          >
-            Synchroniser maintenant
-          </Button>
+      {loading && (
+        <div className="text-muted" style={{ fontSize: '0.85rem', marginBottom: '0.75rem' }} aria-live="polite">
+          Chargement de votre espace étudiant…
         </div>
       )}
 
       {/* Top Student Task Hero (Mobile-first: Scan CTA, Live session strip, Nearest TP countdown, Academic stats) */}
       <StudentHero
         fullName={session?.user?.fullName}
-        subjects={subjects}
         openSession={openSession}
-        nearestTp={nearestTp}
+        pendingTps={pendingTps}
+        latestGrades={latestGrades}
         grades={grades}
         attendance={attendance}
         riskInsight={riskInsight}
@@ -699,28 +730,50 @@ export default function Student() {
               </p>
             </div>
 
-            <div className="filter-pill-group">
-              <button
-                type="button"
-                className={`filter-pill ${resourceFilter === 'all' ? 'active' : ''}`}
-                onClick={() => setResourceFilter('all')}
-              >
-                Tous ({resources.length})
-              </button>
-              <button
-                type="button"
-                className={`filter-pill ${resourceFilter === 'tp' ? 'active' : ''}`}
-                onClick={() => setResourceFilter('tp')}
-              >
-                TPs ({tpsCount})
-              </button>
-              <button
-                type="button"
-                className={`filter-pill ${resourceFilter === 'course' ? 'active' : ''}`}
-                onClick={() => setResourceFilter('course')}
-              >
-                Cours ({resources.length - tpsCount})
-              </button>
+            <div className="flex-row" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
+              {subjects.length > 0 && (
+                <select
+                  value={subjectFilter}
+                  onChange={(e) => setSubjectFilter(e.target.value)}
+                  aria-label="Filtrer par matière"
+                  style={{ fontSize: '0.82rem', padding: '0.35rem 0.6rem' }}
+                >
+                  <option value="all">Toutes les matières</option>
+                  {subjects.map((s) => (
+                    <option key={s.id} value={s.id}>{s.name}</option>
+                  ))}
+                </select>
+              )}
+              <div className="filter-pill-group">
+                <button
+                  type="button"
+                  className={`filter-pill ${resourceFilter === 'all' ? 'active' : ''}`}
+                  onClick={() => setResourceFilter('all')}
+                >
+                  Tous ({resources.length})
+                </button>
+                <button
+                  type="button"
+                  className={`filter-pill ${resourceFilter === 'tp' ? 'active' : ''}`}
+                  onClick={() => setResourceFilter('tp')}
+                >
+                  TPs ({tpsCount})
+                </button>
+                <button
+                  type="button"
+                  className={`filter-pill ${resourceFilter === 'td' ? 'active' : ''}`}
+                  onClick={() => setResourceFilter('td')}
+                >
+                  TDs ({tdsCount})
+                </button>
+                <button
+                  type="button"
+                  className={`filter-pill ${resourceFilter === 'course' ? 'active' : ''}`}
+                  onClick={() => setResourceFilter('course')}
+                >
+                  Cours ({coursesCount})
+                </button>
+              </div>
             </div>
           </div>
 
@@ -744,17 +797,45 @@ export default function Student() {
                 </thead>
                 <tbody>
                   {filteredResources.map((r) => {
-                    const isLate = r.deadline && new Date() > new Date(r.deadline);
+                    const sub = latestSubmissionByResource[r.id];
+                    const isPdf = (r.fileName || r.file_name || '').toLowerCase().endsWith('.pdf');
                     return (
                       <tr key={r.id}>
                         <td>
-                          <span className={`badge ${r.kind === 'tp' ? 'badge-primary' : 'badge-neutral'}`}>
-                            {r.kind === 'tp' ? 'TP' : 'Cours'}
+                          <span className={`badge ${r.kind === 'tp' ? 'badge-primary' : r.kind === 'td' ? 'badge-graded' : 'badge-neutral'}`}>
+                            {r.kind === 'tp' ? 'TP' : r.kind === 'td' ? 'TD' : 'Cours'}
                           </span>
                         </td>
                         <td>
                           <div style={{ fontWeight: 600 }}>{r.title}</div>
-                          <span className="text-muted" style={{ fontSize: '0.8rem' }}>{r.fileName}</span>
+                          <span className="text-muted" style={{ fontSize: '0.8rem' }}>{r.fileName || r.file_name}</span>
+                          {sub && (
+                            <div style={{ marginTop: '0.35rem', display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                              <StatusPill
+                                status={sub.status === 'LATE' ? 'LATE' : 'PRESENT'}
+                                text={`v${sub.version} • ${sub.status === 'LATE' ? 'En retard' : 'À temps'}`}
+                              />
+                              {sub.receipt_hash && (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary"
+                                  style={{ padding: '0.15rem 0.45rem', minHeight: '24px', fontSize: '0.75rem' }}
+                                  onClick={() =>
+                                    setReceiptModal({
+                                      title: r.title,
+                                      receiptHash: sub.receipt_hash,
+                                      version: sub.version,
+                                      status: sub.status,
+                                      submittedAt: sub.submitted_at,
+                                      coStudentIds: sub.co_student_ids,
+                                    })
+                                  }
+                                >
+                                  Reçu
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td>
                           {r.kind === 'tp' ? (
@@ -789,6 +870,16 @@ export default function Student() {
                         </td>
                         <td>
                           <div className="flex-row">
+                            {isPdf && (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                icon={FileTextIcon}
+                                onClick={() => previewPdf(r)}
+                              >
+                                Lire
+                              </Button>
+                            )}
                             <Button
                               variant="secondary"
                               size="sm"
@@ -1007,19 +1098,35 @@ export default function Student() {
                   description="L'emploi du temps hebdomadaire n'a pas encore été configuré."
                 />
               ) : (
-                <div style={{ display: 'grid', gap: '0.75rem' }}>
-                  {timetable.map((t) => (
-                    <div
-                      key={t.id}
-                      className="stat-card"
-                      style={{ padding: '0.75rem 1rem' }}
-                    >
-                      <div className="flex-between">
-                        <strong>{t.subject_name || 'Cours'}</strong>
-                        <span className="badge badge-primary">{t.session_type}</span>
+                <div style={{ display: 'grid', gap: '1rem' }}>
+                  {Object.entries(
+                    timetable.reduce((acc, t) => {
+                      const day = t.day_of_week || 'Autre';
+                      if (!acc[day]) acc[day] = [];
+                      acc[day].push(t);
+                      return acc;
+                    }, {})
+                  ).map(([day, items]) => (
+                    <div key={day}>
+                      <div style={{ fontSize: '0.8rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-muted)', marginBottom: '0.4rem' }}>
+                        {day}
                       </div>
-                      <div className="text-muted" style={{ fontSize: '0.85rem', marginTop: '0.25rem' }}>
-                        {t.day_of_week} • {t.start_time?.slice(0, 5)} - {t.end_time?.slice(0, 5)} • Salle {t.room}
+                      <div style={{ display: 'grid', gap: '0.5rem' }}>
+                        {items.map((t) => (
+                          <div
+                            key={t.id}
+                            className="stat-card"
+                            style={{ padding: '0.75rem 1rem' }}
+                          >
+                            <div className="flex-between">
+                              <strong>{t.subject_name || 'Cours'}</strong>
+                              <span className="badge badge-primary">{t.session_type}</span>
+                            </div>
+                            <div className="text-muted" style={{ fontSize: '0.85rem', marginTop: '0.25rem' }}>
+                              {t.start_time?.slice(0, 5)} - {t.end_time?.slice(0, 5)} • Salle {t.room}
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     </div>
                   ))}
@@ -1091,25 +1198,65 @@ export default function Student() {
             </select>
           </div>
 
+          {/* Teacher Announcements Stream */}
+          {announcements.length > 0 && (
+            <div style={{ marginBottom: '1.5rem', display: 'grid', gap: '0.6rem' }}>
+              <h3 style={{ fontSize: '0.95rem', margin: 0 }}>Annonces de l'enseignant</h3>
+              {announcements.map((a) => (
+                <div
+                  key={a.id}
+                  style={{
+                    padding: '0.85rem 1rem',
+                    borderRadius: 'var(--radius-md)',
+                    background: 'var(--bg-subtle)',
+                    borderLeft: '3px solid var(--primary)',
+                  }}
+                >
+                  <div className="flex-between">
+                    <strong>{a.title}</strong>
+                    <span className="text-muted" style={{ fontSize: '0.75rem' }}>
+                      {new Date(a.created_at).toLocaleString('fr-FR')}
+                    </span>
+                  </div>
+                  <p style={{ margin: '0.35rem 0 0', fontSize: '0.88rem', color: 'var(--text-secondary)' }}>{a.body}</p>
+                </div>
+              ))}
+            </div>
+          )}
+
           {/* New Question Form */}
           <form onSubmit={postQuestion} style={{ marginBottom: '1.5rem', background: 'var(--bg-subtle)', padding: '1rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
-            <h3 style={{ fontSize: '0.95rem', margin: '0 0 0.5rem' }}>Poser une nouvelle question</h3>
+            <h3 style={{ fontSize: '0.95rem', margin: '0 0 0.5rem' }}>Poser une question ou envoyer un message privé</h3>
             <div style={{ display: 'grid', gap: '0.75rem' }}>
+              <div className="flex-row" style={{ gap: '0.75rem', flexWrap: 'wrap' }}>
+                <label style={{ fontSize: '0.82rem', fontWeight: 600 }} htmlFor="student-comment-visibility">
+                  Visibilité :
+                </label>
+                <select
+                  id="student-comment-visibility"
+                  value={newQuestion.visibility}
+                  onChange={(e) => setNewQuestion({ ...newQuestion, visibility: e.target.value })}
+                  style={{ maxWidth: '320px', fontSize: '0.85rem' }}
+                >
+                  <option value="public">Public (visible par toute la classe)</option>
+                  <option value="private">Privé (uniquement vous et l'enseignant)</option>
+                </select>
+              </div>
               <input
-                placeholder="Titre de la question (ex: Problème d'allocation mémoire TP2)"
+                placeholder="Objet du message (ex: Problème TP2 ou question personnelle)"
                 value={newQuestion.title}
                 onChange={(e) => setNewQuestion({ ...newQuestion, title: e.target.value })}
                 required
               />
               <textarea
-                placeholder="Détaillez votre question ou blocage..."
+                placeholder="Détaillez votre question ou message..."
                 rows={3}
                 value={newQuestion.content}
                 onChange={(e) => setNewQuestion({ ...newQuestion, content: e.target.value })}
                 required
               />
               <Button type="submit" variant="primary" icon={FileTextIcon} style={{ justifySelf: 'start' }}>
-                Publier la question
+                {newQuestion.visibility === 'private' ? 'Envoyer en privé' : 'Publier sur le forum'}
               </Button>
             </div>
           </form>
@@ -1130,7 +1277,12 @@ export default function Student() {
                   style={{ padding: '1rem', border: '1px solid var(--border-color)' }}
                 >
                   <div className="flex-between">
-                    <h3 style={{ margin: 0, fontSize: '1rem' }}>{q.title}</h3>
+                    <div className="flex-row" style={{ gap: '0.5rem' }}>
+                      <h3 style={{ margin: 0, fontSize: '1rem' }}>{q.title}</h3>
+                      {q.visibility === 'private' && (
+                        <span className="badge badge-pending" style={{ fontSize: '0.72rem' }}>Privé</span>
+                      )}
+                    </div>
                     <span className="badge badge-neutral" style={{ fontSize: '0.75rem' }}>
                       {q.answers?.length || 0} réponse(s)
                     </span>
@@ -1262,6 +1414,15 @@ export default function Student() {
             setAlert({ type: 'info', text: 'Empreinte SHA-256 copiée dans le presse-papier !' });
           }
         }}
+      />
+
+      {/* ========================================================= */}
+      {/* MODAL: IN-APP PDF READER                                  */}
+      {/* ========================================================= */}
+      <PdfPreviewModal
+        preview={pdfPreview}
+        onClose={() => setPdfPreview(null)}
+        onDownload={() => pdfPreview?.resource && downloadResource(pdfPreview.resource)}
       />
 
       {/* ========================================================= */}

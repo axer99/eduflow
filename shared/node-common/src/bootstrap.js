@@ -15,6 +15,9 @@ const {
   outboxOldestPendingSeconds,
 } = require('./metrics');
 
+const { idempotencyMiddleware } = require('./idempotency');
+const { traceContextMiddleware } = require('./trace-context');
+
 const SQL = path.join(__dirname, '..', 'sql');
 
 // Standard service startup: DB -> migrations -> broker (background) -> routes -> outbox publisher -> listen.
@@ -32,6 +35,8 @@ async function runService({ name, port, sqlFiles = [], setup }) {
   app.use(metricsMiddleware(name));
   app.use(express.json({ limit: '1mb' }));
   app.use((req, res, next) => { req.id = req.headers['x-request-id'] || randomUUID(); res.setHeader('x-request-id', req.id); next(); });
+  app.use(traceContextMiddleware); // after the body is parsed, before anything async (idempotency, handlers)
+  app.use(idempotencyMiddleware(db));
   app.get('/health', async (req, res) => {
     const checks = {};
     try { await db.query('SELECT 1'); checks.db = 'up'; } catch { checks.db = 'down'; }

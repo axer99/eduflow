@@ -98,9 +98,88 @@ paths:
       responses:
         '200':
           description: Presigned download URL
+  /{id}/receipt:
+    get:
+      summary: Get cryptographic submission receipt with SHA-256 hash
+      operationId: getSubmissionReceipt
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Cryptographic submission proof receipt
+  /similarity:
+    get:
+      summary: Run plagiarism / Jaccard similarity detector across class submissions
+      operationId: getSubmissionsSimilarity
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: resourceId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Similarity score matrix across submissions
+  /batch:
+    get:
+      summary: Batch download URLs for all student submissions
+      operationId: getBatchSubmissions
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: resourceId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: List of presigned download URLs
+  /{id}/comments:
+    get:
+      summary: Get comments thread on submission
+      operationId: getSubmissionComments
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: List of comments
+    post:
+      summary: Add comment to submission thread
+      operationId: addSubmissionComment
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content: { type: string }
+      responses:
+        '201':
+          description: Comment added
 components:
   securitySchemes:
     BearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
+

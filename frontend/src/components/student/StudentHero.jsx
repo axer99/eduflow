@@ -1,217 +1,165 @@
 import Button from '../Button.jsx';
-import Card from '../Card.jsx';
 import Countdown from '../Countdown.jsx';
-import StatusPill from '../StatusPill.jsx';
-import {
-  CameraIcon,
-  AlertTriangleIcon,
-  ShieldIcon,
-  ClockIcon,
-} from '../Icons.jsx';
+import { CameraIcon, CheckCircleIcon } from '../Icons.jsx';
 
+const fmt = (n) => Number(n).toFixed(2).replace('.', ',');
+const fmt1 = (n) => Number(n).toFixed(1).replace('.', ',');
+
+function Row({ title, sub, tone, end }) {
+  return (
+    <li className="home-row">
+      <span className={`dot ${tone || ''}`} aria-hidden="true" />
+      <div className="home-row-main">
+        <div className="home-row-title">{title}</div>
+        {sub && <div className="home-row-sub">{sub}</div>}
+      </div>
+      <div className="home-row-end">{end}</div>
+    </li>
+  );
+}
+
+/**
+ * Student home (design B+C): indigo "live session" card with the scan button,
+ * a 3-figure strip, then compact lists. Phone = one column, laptop = grid.
+ */
 export default function StudentHero({
   fullName,
-  subjects,
   openSession,
-  nearestTp,
+  pendingTps = [],
+  latestGrades = [],
   grades,
   attendance,
   riskInsight,
   onStartScan,
 }) {
+  const firstName = (fullName || '').trim().split(/\s+/)[0] || 'Étudiant';
+  const live = Boolean(openSession);
+  const alreadyPresent = openSession?.status === 'present';
+  const subject = openSession?.subject_name || 'Cours en cours';
+  const absences = attendance?.totalAbsences || 0;
+  const average =
+    grades && grades.average !== null && grades.average !== undefined ? fmt(grades.average) : '—';
+  const insights = riskInsight?.actionable_insights;
+
   return (
     <div className="student-hero-section">
-      {/* 1. Live Session Strip (When an attendance session is currently open) */}
-      {openSession && (
-        <div className="live-session-strip" role="region" aria-label="Séance de cours en cours">
-          <div className="live-indicator">
-            <span className="live-dot" aria-hidden="true" />
-            <span>
-              <strong>Séance ouverte</strong> — {openSession.subject_name || 'Cours magistral'}
+      <p className="home-hello">Salut, {firstName}</p>
+
+      <div className="home-grid">
+        <section className="home-hero" aria-labelledby="home-hero-title">
+          {live && (
+            <span className="home-hero-tag">
+              <span className="tag-dot" aria-hidden="true" />
+              Séance ouverte
             </span>
-          </div>
+          )}
+          <h1 id="home-hero-title" className="home-hero-title">
+            {live ? subject : 'Aucune séance ouverte'}
+          </h1>
+          <p className="home-hero-sub">
+            {live
+              ? alreadyPresent
+                ? 'Votre présence est enregistrée pour cette séance.'
+                : 'L’appel est ouvert : scannez le code affiché en classe.'
+              : 'Vous pourrez valider votre présence dès que l’enseignant ouvre l’appel.'}
+          </p>
 
-          <div className="flex-row">
-            {openSession.status === 'present' ? (
-              <StatusPill status="PRESENT" text="Présence validée" />
-            ) : (
-              <Button
-                variant="primary"
-                size="sm"
-                icon={CameraIcon}
-                onClick={onStartScan}
-              >
-                Émarger maintenant
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
+          {alreadyPresent ? (
+            <div className="home-hero-ok">
+              <CheckCircleIcon size={20} aria-hidden="true" />
+              Présence validée
+            </div>
+          ) : (
+            <Button
+              variant="secondary"
+              size="lg"
+              icon={CameraIcon}
+              className="home-scan"
+              onClick={onStartScan}
+            >
+              Scanner ma présence
+            </Button>
+          )}
+        </section>
 
-      {/* 2. Primary Full-Width Action: Scanner ma présence */}
-      <div className="student-hero-cta">
-        <Button
-          variant="primary"
-          size="lg"
-          fullWidth
-          icon={CameraIcon}
-          onClick={onStartScan}
-        >
-          Scanner ma présence
-        </Button>
-      </div>
+        <section className="home-card home-rendre" aria-labelledby="home-rendre-title">
+          <h2 id="home-rendre-title">À rendre</h2>
+          {pendingTps.length === 0 ? (
+            <p className="home-empty">Aucun TP à rendre pour l’instant.</p>
+          ) : (
+            <ul className="home-rows">
+              {pendingTps.map((r, i) => (
+                <Row
+                  key={r.id}
+                  title={r.title}
+                  sub={r.subject_name || r.subjectName}
+                  tone={i === 0 ? 'warn' : ''}
+                  end={<Countdown targetDate={r.deadline} showIcon={false} />}
+                />
+              ))}
+            </ul>
+          )}
+        </section>
 
-      {/* 3. Nearest TP Deadline Card */}
-      {nearestTp && (
-        <Card
-          title="Prochaine échéance TP"
-          action={
-            <StatusPill
-              status={new Date() > new Date(nearestTp.deadline) ? 'LATE' : 'PENDING'}
-              text={new Date() > new Date(nearestTp.deadline) ? 'Délai dépassé' : 'À rendre'}
-            />
-          }
-          className="nearest-deadline-card"
-        >
-          <div className="deadline-hero-content">
+        <section className="home-card home-notes" aria-labelledby="home-notes-title">
+          <h2 id="home-notes-title">Dernières notes</h2>
+          {latestGrades.length === 0 ? (
+            <p className="home-empty">Aucune note publiée pour l’instant.</p>
+          ) : (
+            <ul className="home-rows">
+              {latestGrades.map((g) => (
+                <Row
+                  key={g.submission_id}
+                  title={g.resource_title || 'Travail pratique'}
+                  sub="Noté"
+                  tone="ok"
+                  end={`${fmt1(g.value)} / 20`}
+                />
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <div className="home-side">
+          <dl className="home-strip" aria-label="Mes chiffres">
             <div>
-              <div className="deadline-title">{nearestTp.title}</div>
-              <div className="deadline-sub">{nearestTp.fileName}</div>
+              <dt>Moyenne sur 20</dt>
+              <dd>{average}</dd>
             </div>
-            <div className="deadline-timer-box">
-              <span className="text-muted" style={{ fontSize: 'var(--text-xs)' }}>
-                Temps restant :
-              </span>
-              <Countdown targetDate={nearestTp.deadline} />
+            <div>
+              <dt>{absences > 1 ? 'Absences' : 'Absence'}</dt>
+              <dd className={absences > 0 ? 'figure-warn' : undefined}>{absences}</dd>
             </div>
-          </div>
-        </Card>
-      )}
+            <div>
+              <dt>À rendre</dt>
+              <dd>{pendingTps.length}</dd>
+            </div>
+          </dl>
 
-      {/* 4. Student Academic Summary Card */}
-      <div className="hero-card" style={{ marginBottom: '1.25rem' }}>
-        <div className="flex-between">
-          <div>
-            <div style={{ fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-primary)' }}>
-              Bienvenue, {fullName || 'Étudiant'}
-            </div>
-            <p className="text-muted" style={{ margin: '0.25rem 0 0' }}>
-              {subjects && subjects.length > 0 ? (
-                <>Inscrit en : {subjects.map((s) => s.name).join(' • ')}</>
-              ) : (
-                'ISLAIB Béja — Licence LMD'
-              )}
-            </p>
-          </div>
-
-          <div className="flex-row" style={{ gap: '0.75rem' }}>
-            {/* GPA Card */}
-            <div className="stat-card" style={{ padding: '0.5rem 0.85rem', textAlign: 'center' }}>
-              <div
-                style={{
-                  fontSize: 'var(--text-xl)',
-                  fontWeight: 700,
-                  color: 'var(--primary)',
-                  fontVariantNumeric: 'tabular-nums',
-                }}
-              >
-                {grades && grades.average !== null && grades.average !== undefined
-                  ? `${Number(grades.average).toFixed(2)}`
-                  : '—'}
-                <span style={{ fontSize: 'var(--text-xs)', fontWeight: 500, color: 'var(--text-muted)' }}>
-                  {' '}/ 20
-                </span>
+          {riskInsight && (
+            <section className="home-card home-diag" aria-labelledby="home-diag-title">
+              <h2 id="home-diag-title">Assiduité et objectif</h2>
+              <div className="home-diag-body">
+                <p>
+                  {insights?.is_eliminated ? (
+                    <strong className="figure-warn">Vous êtes éliminé pour absences excessives.</strong>
+                  ) : (
+                    <>
+                      Vous pouvez encore manquer{' '}
+                      <strong>{insights?.remaining_absences_before_elimination ?? 2}</strong>{' '}
+                      séance(s) sans être éliminé.
+                    </>
+                  )}
+                </p>
+                <p>
+                  Pour valider, visez une moyenne de{' '}
+                  <strong>{insights?.target_grade_to_pass ?? '10'} sur 20</strong>.
+                </p>
+                {insights?.recommendation_fr && <p className="text-muted">{insights.recommendation_fr}</p>}
               </div>
-              <div className="stat-label">Moyenne Générale</div>
-            </div>
-
-            {/* Total Absences Card */}
-            <div className="stat-card" style={{ padding: '0.5rem 0.85rem', textAlign: 'center' }}>
-              <div
-                style={{
-                  fontSize: 'var(--text-xl)',
-                  fontWeight: 700,
-                  color: (attendance?.totalAbsences || 0) > 0 ? '#b42318' : '#0f4a3c',
-                  fontVariantNumeric: 'tabular-nums',
-                }}
-              >
-                {attendance?.totalAbsences || 0}
-              </div>
-              <div className="stat-label">Absences au total</div>
-            </div>
-          </div>
+            </section>
+          )}
         </div>
-
-        {/* Actionable Risk Insights Card */}
-        {riskInsight && (
-          <div
-            style={{
-              marginTop: '1rem',
-              padding: '0.85rem 1rem',
-              background: 'var(--bg-subtle)',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid var(--border-color)',
-            }}
-          >
-            <div className="flex-between" style={{ marginBottom: '0.4rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                {riskInsight.level === 'CRITICAL' ? (
-                  <AlertTriangleIcon size={18} style={{ color: '#b42318' }} />
-                ) : riskInsight.level === 'WATCH' ? (
-                  <AlertTriangleIcon size={18} style={{ color: '#b54708' }} />
-                ) : (
-                  <ShieldIcon size={18} style={{ color: '#0f4a3c' }} />
-                )}
-                <span style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>
-                  Diagnostic Pédagogique & Assiduité
-                </span>
-              </div>
-
-              <StatusPill status={riskInsight.level} />
-            </div>
-
-            <div className="grid-2" style={{ gap: '0.5rem', fontSize: 'var(--text-sm)', marginTop: '0.5rem' }}>
-              <div>
-                <strong>Marge d'Assiduité : </strong>
-                {riskInsight.actionable_insights?.is_eliminated ? (
-                  <span style={{ color: '#b42318', fontWeight: 700 }}>Éliminé pour absences excessives</span>
-                ) : (
-                  <span>
-                    Plus que{' '}
-                    <strong style={{ color: '#b54708' }}>
-                      {riskInsight.actionable_insights?.remaining_absences_before_elimination ?? 2}
-                    </strong>{' '}
-                    absence(s) autorisée(s).
-                  </span>
-                )}
-              </div>
-
-              <div>
-                <strong>Objectif de Validation : </strong>
-                <span>
-                  Moyenne cible :{' '}
-                  <strong style={{ color: 'var(--primary)' }}>
-                    {riskInsight.actionable_insights?.target_grade_to_pass ?? '10.0'} / 20
-                  </strong>
-                </span>
-              </div>
-            </div>
-
-            {riskInsight.actionable_insights?.recommendation_fr && (
-              <div
-                className="text-muted"
-                style={{
-                  marginTop: '0.4rem',
-                  fontSize: 'var(--text-xs)',
-                  paddingTop: '0.4rem',
-                  borderTop: '1px dashed var(--border-color)',
-                }}
-              >
-                Recommandation : {riskInsight.actionable_insights.recommendation_fr}
-              </div>
-            )}
-          </div>
-        )}
       </div>
     </div>
   );

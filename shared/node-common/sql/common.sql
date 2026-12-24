@@ -12,3 +12,9 @@ CREATE TABLE IF NOT EXISTS processed_events (
   event_id     uuid PRIMARY KEY,
   processed_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+  key text PRIMARY KEY,
+  status_code int NOT NULL,
+  response_body jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);

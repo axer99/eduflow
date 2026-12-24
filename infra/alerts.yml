@@ -1,0 +1,29 @@
+groups:
+  - name: eduflow_alerts
+    rules:
+      - alert: EduFlowServiceDown
+        expr: up == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "EduFlow service {{ $labels.job }} is unreachable"
+          description: "Target {{ $labels.instance }} has been down for more than 30 seconds."
+
+      - alert: EduFlowOutboxBacklog
+        expr: eduflow_outbox_pending > 10
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Outbox backlog growing on {{ $labels.service }}"
+          description: "{{ $value }} events are still PENDING in the outbox for over 1 minute."
+
+      - alert: EduFlowRabbitMQHandlerErrors
+        expr: increase(eduflow_rabbitmq_handler_errors_total[5m]) > 0
+        for: 10s
+        labels:
+          severity: warning
+        annotations:
+          summary: "RabbitMQ consumer errors on {{ $labels.service }}"
+          description: "Event handler failures detected in the last 5 minutes (possible DLQ routing)."

@@ -1,0 +1,51 @@
+/* ==========================================================================
+   theme.css — gap fill only.
+   The design itself (Figma "Design retenu — B+C") lives in styles.css.
+   This file only styles classes the JSX uses that styles.css does not define.
+   It declares no colours, fonts or radii of its own, so it cannot override
+   light/dark tokens.
+   ========================================================================== */
+
+:root { --bg-card: var(--bg-surface); }   /* ReceiptModal referenced this token */
+.muted { color: var(--text-muted); }
+
+/* Badges (base class was missing, so badge-* had colour but no shape) */
+.badge {
+  display: inline-flex; align-items: center; gap: 0.35rem;
+  font-size: var(--text-xs); font-weight: 600; padding: 0.2rem 0.55rem;
+  border: 1px solid transparent; border-radius: var(--radius-sm); white-space: nowrap;
+}
+.badge-neutral { background: var(--status-pending-bg); color: var(--status-pending-text); border-color: var(--status-pending-border); }
+.badge-primary { background: var(--primary-tint); color: var(--primary); border-color: var(--primary-border); }
+
+/* Resource filters */
+.filter-pill-group { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+.filter-pill {
+  min-height: 44px; padding: 0.3rem 0.9rem; border-radius: var(--radius-full);
+  background: transparent; border: 1px solid var(--border-color);
+  color: var(--text-secondary); font-weight: 500;
+}
+.filter-pill:hover { background: var(--bg-subtle); }
+.filter-pill.active { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
+
+/* Teacher's inline projector panel */
+.projector-card {
+  background: var(--bg-surface); border: 1px solid var(--border-color);
+  border-radius: var(--radius-md); padding: 1.25rem;
+}
+.projector-status-pill {
+  display: inline-flex; align-items: center; gap: 0.5rem;
+  font-size: var(--text-sm); font-weight: 600; padding: 0.25rem 0.7rem;
+  background: var(--primary-bg); color: var(--primary-dark); border-radius: var(--radius-sm);
+}
+.projector-qr-box {
+  display: inline-flex; background: #ffffff;   /* QR needs a white quiet zone in both themes */
+  padding: 1rem; border: 2px solid var(--primary); border-radius: var(--radius-md);
+}
+
+/* Notifications toast */
+.toast {
+  position: fixed; inset-block-end: 1.25rem; inset-inline-end: 1.25rem; z-index: 1100;
+  max-width: min(90vw, 360px); padding: 0.75rem 1.1rem; border-radius: 10px;
+  background: var(--text-primary); color: var(--bg-surface); box-shadow: var(--shadow-lg);
+}

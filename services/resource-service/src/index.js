@@ -35,7 +35,7 @@ async function setup({ app, db, broker, jwtSecret, log }) {
   // 2) confirm: verify the object exists, then write row + outbox event in ONE transaction
   app.post('/api/resources', auth, requireRole('teacher'), async (req, res) => {
     const b = z.object({
-      subjectId: z.string().uuid(), kind: z.enum(['course', 'tp']), title: z.string().min(2),
+      subjectId: z.string().uuid(), kind: z.enum(['course', 'td', 'tp']), title: z.string().min(2),
       fileKey: z.string().min(1), fileName: z.string().min(1), deadline: z.string().datetime().optional(),
     }).parse(req.body);
     if (!b.fileKey.startsWith(`resources/${req.user.sub}/`)) throw new HttpError(403, 'foreign_file_key');
@@ -79,7 +79,11 @@ async function setup({ app, db, broker, jwtSecret, log }) {
     const allowed = role === 'admin' || (role === 'teacher' && r.teacher_id === sub) ||
       (role === 'student' && (await db.query('SELECT 1 FROM rosters WHERE subject_id = $1 AND student_id = $2', [r.subject_id, sub])).rowCount > 0);
     if (!allowed) throw new HttpError(403, 'forbidden');
-    res.json({ url: await storage.presignGet(r.file_key), fileName: r.file_name });
+    const isInlinePdf = req.query.inline === '1' && r.file_name?.toLowerCase().endsWith('.pdf');
+    const respHeaders = isInlinePdf
+      ? { 'response-content-disposition': `inline; filename="${r.file_name.replace(/"/g, '')}"`, 'response-content-type': 'application/pdf' }
+      : undefined;
+    res.json({ url: await storage.presignGet(r.file_key, 300, respHeaders), fileName: r.file_name });
   });
 
   // Deadline reminders: TP due within 24h, once per resource (same transaction as the outbox event).

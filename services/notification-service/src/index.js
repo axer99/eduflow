@@ -31,12 +31,19 @@ async function setup({ app, server, db, broker, jwtSecret, log }) {
   const handlers = {
     'user.created': (e, c) => c.query('INSERT INTO contacts (user_id, email, full_name) VALUES ($1,$2,$3) ON CONFLICT (user_id) DO UPDATE SET email = EXCLUDED.email', [e.data.userId, e.data.email, e.data.fullName]),
     'roster.updated': applyRoster,
-    'resource.published': (e, c) => notifyRoster(c, e.data.subjectId, e.type, e.data.kind === 'tp' ? 'Nouveau TP' : 'Nouveau cours', e.data.title, e.data),
+    'resource.published': (e, c) => notifyRoster(c, e.data.subjectId, e.type, e.data.kind === 'tp' ? 'Nouveau TP' : e.data.kind === 'td' ? 'Nouveau TD' : 'Nouveau cours', e.data.title, e.data),
+    'course.announcement_created': (e, c) => notifyRoster(c, e.data.subjectId, e.type, `Annonce (${e.data.subjectName || 'Cours'}) : ${e.data.title}`, e.data.body, e.data),
+    'course.comment_created': (e, c) => (e.data.authorRole === 'student' && e.data.teacherId ? notify(c, e.data.teacherId, e.type, e.data.visibility === 'private' ? `Message privé de ${e.data.authorName}` : `Question en ${e.data.subjectName || 'cours'}`, e.data.title, e.data) : undefined),
+    'course.comment_replied': (e, c) => (e.data.authorId !== e.data.questionAuthorId ? notify(c, e.data.questionAuthorId, e.type, e.data.visibility === 'private' ? `Réponse privée de ${e.data.authorName}` : `Nouvelle réponse (${e.data.subjectName || 'Forum'})`, `${e.data.authorName} a répondu à votre message.`, e.data) : undefined),
     'deadline.reminder': (e, c) => notifyRoster(c, e.data.subjectId, e.type, 'Rappel : TP à rendre sous 24 h', e.data.title, e.data),
     'attendance.absent': (e, c) => notify(c, e.data.studentId, e.type, 'Absence enregistrée', 'Une absence a été enregistrée pour une séance.', e.data),
+    'attendance.excused': (e, c) => notify(c, e.data.studentId, e.type, 'Absence régularisée', 'Votre justification d absence a été validée avec succès.', e.data),
     'submission.created': (e, c) => notify(c, e.data.teacherId, e.type, e.data.isLate ? 'Rendu reçu (en retard)' : 'Rendu reçu', `Version ${e.data.version}`, e.data),
     'grade.published': (e, c) => notify(c, e.data.studentId, e.type, 'Note publiée', `Votre note : ${e.data.value}/20`, e.data),
+    'grade.appealed': (e, c) => notify(c, e.data.teacherId, e.type, 'Demande de recours', 'Un recours sur note a été soumis par un étudiant.', e.data),
+    'grade.appeal_resolved': (e, c) => notify(c, e.data.studentId, e.type, 'Résolution de recours', `Votre recours a été ${e.data.status === 'ACCEPTED' ? 'accepté' : 'rejeté'}.`, e.data),
     'risk.high': async (e, c) => { for (const t of e.data.teacherIds || []) await notify(c, t, e.type, 'Étudiant à risque élevé', (e.data.reasons || []).join(', '), e.data); },
+    'risk.intervention': (e, c) => notify(c, e.data.studentId, e.type, e.data.type === 'meeting' ? 'Convocation pédagogique' : 'Alerte académique', e.data.message, e.data),
   };
   await broker.consume({
     queue: 'notification-service.events', bindings: Object.keys(handlers), db,

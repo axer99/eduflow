@@ -1,6 +1,7 @@
 const amqp = require('amqplib');
 const { sleep } = require('./config');
 const { rabbitmqEventsConsumedTotal, rabbitmqHandlerErrorsTotal } = require('./metrics');
+const { runWithTrace } = require('./trace-context');
 const EXCHANGE = 'edu.events', DLX = 'edu.dlx', DEAD_QUEUE = 'edu.dead';
 const RETRY_LEVELS = [
   { suffix: 'retry.5s', ttl: 5000 },
@@ -77,9 +78,12 @@ class Broker {
   }
   publish(routingKey, envelope) {
     if (!this.ch) return Promise.reject(new Error('broker_unavailable'));
+    const headers = {};
+    if (envelope.trace?.traceparent) headers.traceparent = envelope.trace.traceparent;
+    if (envelope.trace?.correlationId) headers['x-correlation-id'] = envelope.trace.correlationId;
     return new Promise((resolve, reject) => {
       this.ch.publish(EXCHANGE, routingKey, Buffer.from(JSON.stringify(envelope)),
-        { persistent: true, contentType: 'application/json', messageId: envelope.id, type: envelope.type },
+        { persistent: true, contentType: 'application/json', messageId: envelope.id, type: envelope.type, headers },
         (err) => (err ? reject(err) : resolve()));
     });
   }
@@ -105,14 +109,14 @@ class Broker {
       let env;
       try { env = JSON.parse(msg.content.toString()); } catch { return ch.nack(msg, false, false); }
       try {
-        await processOnce(db, env, handler);
+        await runWithTrace(env?.trace, () => processOnce(db, env, handler));
         ch.ack(msg);
         rabbitmqEventsConsumedTotal.inc({ service: this.serviceName, event_type: env?.type || 'unknown', status: 'success' });
       } catch (e) {
         rabbitmqEventsConsumedTotal.inc({ service: this.serviceName, event_type: env?.type || 'unknown', status: 'error' });
         rabbitmqHandlerErrorsTotal.inc({ service: this.serviceName, event_type: env?.type || 'unknown' });
         const attempt = (msg.properties.headers?.['x-attempt'] || 0) + 1;
-        this.log.error({ err: e.message, type: env?.type, attempt }, 'event handler failed');
+        this.log.error({ err: e.message, type: env?.type, attempt, correlationId: env?.trace?.correlationId }, 'event handler failed');
         if (attempt > maxAttempts || attempt > RETRY_LEVELS.length) {
           return ch.nack(msg, false, false); // -> edu.dlx -> edu.dead
         }

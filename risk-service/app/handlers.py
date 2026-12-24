@@ -58,6 +58,9 @@ async def handle(conn, env: dict) -> None:
         await _bump(conn, sid, sessions_total=1)
     elif t == "attendance.absent":
         await _bump(conn, sid, sessions_total=1, sessions_absent=1)
+    elif t == "attendance.excused":
+        await conn.execute("INSERT INTO indicators (student_id) VALUES ($1) ON CONFLICT DO NOTHING", sid)
+        await conn.execute("UPDATE indicators SET sessions_absent = GREATEST(0, sessions_absent - 1), sessions_excused = sessions_excused + 1 WHERE student_id = $1", sid)
     elif t == "submission.created":
         await conn.execute("INSERT INTO submitted VALUES ($1,$2) ON CONFLICT DO NOTHING", uuid.UUID(d["resourceId"]), sid)
         if d["version"] == 1:  # count the first submission only, not re-uploads

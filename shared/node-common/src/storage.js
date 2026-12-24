@@ -24,7 +24,7 @@ function createStorage({ endpoint, publicEndpoint, accessKey, secretKey, bucket,
     },
     makeKey(prefix, fileName) { return `${prefix}/${randomUUID()}-${fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}`; },
     presignPut: (key, seconds = 300) => pub.presignedPutObject(bucket, key, seconds),
-    presignGet: (key, seconds = 300) => pub.presignedGetObject(bucket, key, seconds),
+    presignGet: (key, seconds = 300, respHeaders) => pub.presignedGetObject(bucket, key, seconds, respHeaders),
     async stat(key) {
       try { return await internal.statObject(bucket, key); }
       catch (e) { if (e.code === 'NotFound') throw new HttpError(422, 'file_not_uploaded'); throw new HttpError(503, 'storage_unavailable'); }

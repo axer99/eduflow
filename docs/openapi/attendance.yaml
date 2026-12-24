@@ -34,7 +34,7 @@ paths:
           description: Redis store unavailable
   /sessions/{id}/qr:
     get:
-      summary: Get active rotating QR token (teacher owner, TTL 30s)
+      summary: Get active rotating QR token (teacher owner, TTL 15s)
       operationId: getSessionQr
       security:
         - BearerAuth: []
@@ -101,9 +101,103 @@ paths:
       responses:
         '200':
           description: Attendance records
+  /sessions/{id}/override:
+    put:
+      summary: Manual attendance status override (teacher/admin)
+      operationId: overrideAttendance
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [studentId, status]
+              properties:
+                studentId: { type: string, format: uuid }
+                status: { type: string, enum: [present, absent, excused] }
+      responses:
+        '200':
+          description: Attendance status overridden
+  /sessions/{id}/roster:
+    get:
+      summary: Live session attendance roster
+      operationId: getSessionRoster
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Roster of students with presence status
+  /justifications:
+    post:
+      summary: Submit absence justification with medical certificate
+      operationId: submitJustification
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sessionId, reason]
+              properties:
+                sessionId: { type: string, format: uuid }
+                reason: { type: string }
+                certificateUrl: { type: string }
+      responses:
+        '201':
+          description: Justification submitted
+    get:
+      summary: List absence justifications
+      operationId: listJustifications
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: subjectId
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: List of absence justifications
+  /justifications/{id}:
+    put:
+      summary: Review absence justification (teacher/admin)
+      operationId: reviewJustification
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [APPROVED, REJECTED] }
+      responses:
+        '200':
+          description: Justification reviewed and attendance.excused emitted if approved
 components:
   securitySchemes:
     BearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
+

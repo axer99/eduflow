@@ -255,7 +255,7 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         '200':
-          description: Token with 30s TTL
+          description: Token with 15s TTL
   /api/attendance/scan:
     post:
       tags: [Attendance]

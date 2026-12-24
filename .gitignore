@@ -1,10 +1,33 @@
 node_modules/
 .env
+.env.*
+!.env.example
 dist/
+build/
+coverage/
+.nyc_output/
 __pycache__/
 *.pyc
 .pytest_cache/
 .venv/
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Presentations, templates, Figma exports, and unrelated files
+*.pptx
+*.pdf
+*.fig
+rapport-latex-exemple/
+docs/figma/
+docs/diagrams/agilite_usecase.png
+docs/diagrams/agilite_class.png
+scripts/generate_presentation.py
+scripts/generate_10slide_deck.py
+scripts/generate_steel_blue_presentation.py
 
 # impeccable-ignore-start
 # Ephemeral output, runtime state and per-dev overrides. Shared artifacts stay tracked:

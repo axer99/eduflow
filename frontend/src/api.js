@@ -23,3 +23,53 @@ export async function uploadFile(urlPath, file, extra = {}) {
   if (!put.ok) throw new Error('upload_failed');
   return { fileKey, fileName: file.name };
 }
+
+// Offline QR check-in queue (legacy). The QR token rotates every 15 s (QR_TTL in attendance-service),
+// so a queued scan is only worth sending while it is still fresh; older ones are dropped.
+export const QR_TTL_MS = 15000;
+const OFFLINE_KEY = 'eduflow.offline_scans';
+export function getOfflineScans() {
+  try { return JSON.parse(localStorage.getItem(OFFLINE_KEY)) || []; } catch { return []; }
+}
+export function saveOfflineScans(scans) {
+  localStorage.setItem(OFFLINE_KEY, JSON.stringify(scans));
+}
+export function queueOfflineScan(scan) {
+  const scans = getOfflineScans();
+  scans.push({ ...scan, queuedAt: new Date().toISOString() });
+  saveOfflineScans(scans);
+}
+
+export async function flushOfflineScans(onFlushed) {
+  const scans = getOfflineScans();
+  if (!scans.length) return 0;
+  let successCount = 0;
+  const remaining = [];
+
+  for (const item of scans) {
+    // Older than the token lifetime: the server could only answer 410, so do not even send it.
+    if (Date.now() - Date.parse(item.queuedAt) > QR_TTL_MS) continue;
+    try {
+      await api('/attendance/scan', { method: 'POST', body: { sessionId: item.sessionId, token: item.token } });
+      successCount++;
+    } catch (e) {
+      // If already scanned or session closed, discard; if still network error, keep
+      if (e.status && (e.status === 409 || e.status === 410)) {
+        // resolved or expired
+      } else {
+        remaining.push(item);
+      }
+    }
+  }
+
+  saveOfflineScans(remaining);
+  if (onFlushed && successCount > 0) onFlushed(successCount);
+  return successCount;
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    flushOfflineScans();
+  });
+}
+

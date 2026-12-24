@@ -40,6 +40,13 @@ jobs:
           pip install -r requirements.txt
           python -m pytest -q tests
 
+      - name: Test & Build Frontend
+        run: |
+          cd frontend
+          npm ci || npm install
+          npm test
+          npm run build
+
   design-slop-scan:
     name: Impeccable Design Check
     runs-on: ubuntu-latest

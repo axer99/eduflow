@@ -38,7 +38,7 @@ export default function Countdown({ targetDate, showIcon = true, className = '' 
     return { text: `dans ${mins} min`, isExpired: false, isUrgent: true };
   }
 
-  const color = timeLeft.isExpired ? '#912018' : timeLeft.isUrgent ? '#8c3809' : 'var(--text-secondary)';
+  const color = timeLeft.isExpired ? 'var(--status-absent-text)' : timeLeft.isUrgent ? 'var(--status-late-text)' : 'var(--text-secondary)';
 
   return (
     <span

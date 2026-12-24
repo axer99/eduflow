@@ -9,6 +9,10 @@ Upgrades basic heuristic scoring to include:
 
 from typing import Dict, Any, List
 
+from .scoring import Indicators
+
+GRADE_SCALE = 20.0  # grades are stored out of 20 in EduFlow
+
 def calculate_student_risk(
     attendance_rate: float,
     missed_assignments: int,
@@ -36,21 +40,21 @@ def calculate_student_risk(
     # 2. Attendance signals (weight: 0.40)
     if attendance_rate < 0.60:
         risk_score += 0.40
-        drivers.append(f"Critical attendance deficit: only {int(attendance_rate * 100)}% attendance rate")
+        drivers.append(f"Critical attendance deficit: only {round(attendance_rate * 100)}% attendance rate")
         actions.append("Schedule immediate advisor welfare check")
     elif attendance_rate < 0.80:
         risk_score += 0.25
-        drivers.append(f"Sub-optimal attendance: {int(attendance_rate * 100)}% (threshold 80%)")
+        drivers.append(f"Sub-optimal attendance: {round(attendance_rate * 100)}% (threshold 80%)")
         actions.append("Send automated student reminder regarding mandatory sessions")
 
     if recent_attendance_drop >= 0.30:
         risk_score += 0.15
-        drivers.append(f"Sudden attendance drop: -{int(recent_attendance_drop * 100)}% over last 14 days")
+        drivers.append(f"Sudden attendance drop: -{round(recent_attendance_drop * 100)}% over last 14 days")
 
     # 3. Submission / Deadlines (weight: 0.35)
     if missed_assignments >= 3:
         risk_score += 0.35
-        drivers.append(f"{missed_assignments} consecutive missed assignment deadlines")
+        drivers.append(f"{missed_assignments} assignments past their deadline with no submission")
         actions.append("Notify course teacher and suggest assignment extension or catch-up plan")
     elif missed_assignments >= 1:
         risk_score += 0.18
@@ -86,3 +90,21 @@ def calculate_student_risk(
         "drivers": drivers if drivers else ["Consistent participation across metrics"],
         "suggested_actions": actions if actions else ["Maintain standard monitoring"]
     }
+
+
+def explain_indicators(ind: Indicators) -> Dict[str, Any]:
+    """Adapter: raw EduFlow indicators -> explainable assessment.
+
+    - attendance_rate: share of sessions attended (1.0 when there is no data yet)
+    - avg_grade: mean of the /20 grades converted to a percentage
+      (100 when there are no grades, so missing data never counts as failing)
+    - total_data_points: sessions + submissions + grades (drives cold-start / confidence)
+    """
+    attendance_rate = 1.0 - ind.sessions_absent / ind.sessions_total if ind.sessions_total else 1.0
+    avg_grade = (sum(ind.grades) / len(ind.grades)) / GRADE_SCALE * 100.0 if ind.grades else 100.0
+    return calculate_student_risk(
+        attendance_rate=attendance_rate,
+        missed_assignments=ind.missing_tp,
+        avg_grade=avg_grade,
+        total_data_points=ind.sessions_total + ind.submissions_total + len(ind.grades),
+    )

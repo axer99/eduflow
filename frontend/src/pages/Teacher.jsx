@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { api, uploadFile } from '../api.js';
+import { api, uploadFile, getSession } from '../api.js';
 import Button from '../components/Button.jsx';
 import StatusPill from '../components/StatusPill.jsx';
 import EmptyState from '../components/EmptyState.jsx';
 import ProjectorFullscreen from '../components/teacher/ProjectorFullscreen.jsx';
 import SubmissionsTable from '../components/teacher/SubmissionsTable.jsx';
+import PdfPreviewModal from '../components/student/PdfPreviewModal.jsx';
 import {
   QrIcon,
   BookOpenIcon,
@@ -68,9 +69,22 @@ export default function Teacher() {
   const [showCsvModal, setShowCsvModal] = useState(false);
   const [csvText, setCsvText] = useState('');
 
+  // Search, student directory & PDF preview
+  const [studentsList, setStudentsList] = useState([]);
+  const [rosterSearch, setRosterSearch] = useState('');
+  const [submissionSearch, setSubmissionSearch] = useState('');
+  const [pdfPreview, setPdfPreview] = useState(null);
+
+  // Course Announcements & Forum (Public / Private)
+  const [announcements, setAnnouncements] = useState([]);
+  const [announcementForm, setAnnouncementForm] = useState({ title: '', body: '' });
+  const [forumQuestions, setForumQuestions] = useState([]);
+  const [activeForumQuestion, setActiveForumQuestion] = useState(null);
+  const [forumReply, setForumReply] = useState('');
+
   const [alert, setAlert] = useState(null);
 
-  // Load teacher subjects on mount
+  // Load teacher subjects & student directory on mount
   useEffect(() => {
     api('/subjects')
       .then((s) => {
@@ -78,7 +92,27 @@ export default function Teacher() {
         if (s.length > 0) setSubjectId(s[0].id);
       })
       .catch((e) => setAlert({ type: 'danger', text: `Erreur de chargement : ${e.message}` }));
+
+    api('/auth/users')
+      .then((users) => {
+        if (Array.isArray(users)) setStudentsList(users.filter((u) => u.role === 'student'));
+      })
+      .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!gradingSub && !interventionModal && !appealReviewModal && !showCsvModal) return;
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setGradingSub(null);
+        setInterventionModal(null);
+        setAppealReviewModal(null);
+        setShowCsvModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [gradingSub, interventionModal, appealReviewModal, showCsvModal]);
 
   const loadSubjectData = () => {
     if (!subjectId) return;
@@ -109,6 +143,14 @@ export default function Teacher() {
     api(`/grades/appeals?subjectId=${subjectId}`)
       .then(setAppeals)
       .catch(() => setAppeals([]));
+
+    api(`/courses/${subjectId}/announcements`)
+      .then(setAnnouncements)
+      .catch(() => setAnnouncements([]));
+
+    api(`/courses/${subjectId}/forum`)
+      .then(setForumQuestions)
+      .catch(() => setForumQuestions([]));
   };
 
   useEffect(() => {
@@ -118,9 +160,20 @@ export default function Teacher() {
   const loadSessionRoster = async (sessionId) => {
     try {
       const data = await api(`/attendance/sessions/${sessionId}`);
-      if (data && data.roster) {
-        setSessionRoster(data.roster);
-      }
+      const rows = Array.isArray(data) ? data : data?.roster || [];
+      const byId = Object.fromEntries(studentsList.map((u) => [u.id, u]));
+      setSessionRoster(
+        rows.map((r) => {
+          const id = r.id || r.student_id;
+          const u = byId[id];
+          return {
+            ...r,
+            id,
+            fullName: r.fullName || r.full_name || u?.fullName || `${id.slice(0, 8)}…`,
+            email: r.email || u?.email || '',
+          };
+        })
+      );
     } catch {}
   };
 
@@ -287,6 +340,46 @@ export default function Teacher() {
     }
   };
 
+  const downloadResource = async (r) => {
+    try {
+      const { url } = await api(`/resources/${r.id}/download`);
+      window.open(url, '_blank');
+    } catch (e) {
+      setAlert({ type: 'danger', text: `Erreur téléchargement : ${e.message}` });
+    }
+  };
+
+  const previewPdf = async (r) => {
+    try {
+      const { url, fileName } = await api(`/resources/${r.id}/download?inline=1`);
+      setPdfPreview({ resource: r, url, title: r.title, fileName: fileName || r.fileName });
+    } catch (e) {
+      setAlert({ type: 'danger', text: `Impossible d'ouvrir l'aperçu PDF : ${e.message}` });
+    }
+  };
+
+  const exportGradesCsv = async () => {
+    if (!subjectId) return;
+    try {
+      const token = getSession()?.token;
+      const res = await fetch(`/api/grades/export?subjectId=${encodeURIComponent(subjectId)}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `notes-${subjectId.slice(0, 8)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setAlert({ type: 'danger', text: `Erreur export CSV : ${e.message}` });
+    }
+  };
+
   const batchDownload = async () => {
     if (!selectedTp) return;
     try {
@@ -403,8 +496,10 @@ export default function Teacher() {
         .map((r) => r.trim())
         .filter(Boolean);
 
+      const byEmail = Object.fromEntries(studentsList.map((u) => [u.email?.toLowerCase(), u.id]));
       const grades = rows.map((r) => {
-        const [studentId, value, comment] = r.split(',').map((c) => c.trim());
+        const [rawId, value, comment] = r.split(',').map((c) => c.trim());
+        const studentId = rawId.includes('@') ? byEmail[rawId.toLowerCase()] || rawId : rawId;
         return { studentId, value: Number(value), comment };
       });
 
@@ -419,6 +514,39 @@ export default function Teacher() {
       loadSubjectData();
     } catch (err) {
       setAlert({ type: 'danger', text: `Erreur import CSV : ${err.message}` });
+    }
+  };
+
+  const postAnnouncement = async (e) => {
+    e.preventDefault();
+    if (!subjectId || !announcementForm.title.trim() || !announcementForm.body.trim()) return;
+    try {
+      await api(`/courses/${subjectId}/announcements`, {
+        method: 'POST',
+        body: announcementForm,
+      });
+      setAnnouncementForm({ title: '', body: '' });
+      setAlert({ type: 'success', text: 'Annonce publiée et notification envoyée à tous les étudiants inscrits.' });
+      loadSubjectData();
+    } catch (err) {
+      setAlert({ type: 'danger', text: `Erreur annonce : ${err.message}` });
+    }
+  };
+
+  const postForumReply = async (e) => {
+    e.preventDefault();
+    if (!activeForumQuestion || !forumReply.trim()) return;
+    try {
+      await api(`/courses/${subjectId}/forum/${activeForumQuestion.id}/answers`, {
+        method: 'POST',
+        body: { content: forumReply },
+      });
+      setForumReply('');
+      setActiveForumQuestion(null);
+      setAlert({ type: 'success', text: 'Réponse envoyée à l’étudiant.' });
+      loadSubjectData();
+    } catch (err) {
+      setAlert({ type: 'danger', text: `Erreur réponse : ${err.message}` });
     }
   };
 
@@ -437,8 +565,17 @@ export default function Teacher() {
   return (
     <>
       {alert && (
-        <div className={`alert alert-${alert.type}`} role="status">
+        <div className={`alert alert-${alert.type} flex-between`} role="status">
           <span>{alert.text}</span>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            style={{ padding: '0.15rem 0.5rem', minHeight: '28px', marginLeft: '0.75rem' }}
+            onClick={() => setAlert(null)}
+            aria-label="Fermer le message"
+          >
+            ✕
+          </button>
         </div>
       )}
 
@@ -544,6 +681,18 @@ export default function Teacher() {
         >
           <GraduationCapIcon size={16} aria-hidden="true" />
           <span>PV Jury</span>
+        </button>
+
+        <button
+          type="button"
+          className={`nav-tab ${activeTab === 'forum' ? 'active' : ''}`}
+          onClick={() => setActiveTab('forum')}
+        >
+          <FileTextIcon size={16} aria-hidden="true" />
+          <span>Annonces & Forum</span>
+          {forumQuestions.length > 0 && (
+            <span className="nav-tab-badge">{forumQuestions.length}</span>
+          )}
         </button>
       </nav>
 
@@ -652,11 +801,20 @@ export default function Teacher() {
                     text={`${presentStudentsCount} présent(s)`}
                   />
                 </div>
-                <p className="text-muted" style={{ fontSize: '0.82rem', margin: '0 0 1rem' }}>
+                <p className="text-muted" style={{ fontSize: '0.82rem', margin: '0 0 0.75rem' }}>
                   En cas de panne de batterie ou de caméra, ajustez manuellement le statut d'un étudiant.
                 </p>
 
-                <div style={{ maxHeight: '380px', overflowY: 'auto' }}>
+                <input
+                  type="search"
+                  placeholder="Rechercher un étudiant (nom ou email)…"
+                  value={rosterSearch}
+                  onChange={(e) => setRosterSearch(e.target.value)}
+                  style={{ width: '100%', marginBottom: '0.75rem', fontSize: '0.82rem' }}
+                  aria-label="Rechercher dans la liste d'émargement"
+                />
+
+                <div style={{ maxHeight: '360px', overflowY: 'auto' }}>
                   <table className="data-table" style={{ fontSize: '0.82rem' }}>
                     <thead>
                       <tr>
@@ -666,7 +824,16 @@ export default function Teacher() {
                       </tr>
                     </thead>
                     <tbody>
-                      {sessionRoster.map((st) => (
+                      {sessionRoster
+                        .filter((st) => {
+                          const q = rosterSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          return (
+                            (st.fullName || '').toLowerCase().includes(q) ||
+                            (st.email || '').toLowerCase().includes(q)
+                          );
+                        })
+                        .map((st) => (
                         <tr key={st.id}>
                           <td>
                             <strong>{st.fullName}</strong>
@@ -743,7 +910,8 @@ export default function Teacher() {
                   style={{ width: '100%' }}
                 >
                   <option value="tp">Travail Pratique (TP noté)</option>
-                  <option value="course">Support de cours / TD</option>
+                  <option value="td">Série de TD (Travaux Dirigés)</option>
+                  <option value="course">Support de cours (CM)</option>
                 </select>
               </div>
 
@@ -811,21 +979,38 @@ export default function Teacher() {
                       <th>Titre</th>
                       <th>Fichier</th>
                       <th>Date Limite</th>
+                      <th>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {resources.map((r) => (
-                      <tr key={r.id}>
-                        <td>
-                          <span className={`badge ${r.kind === 'tp' ? 'badge-primary' : 'badge-neutral'}`}>
-                            {r.kind === 'tp' ? 'TP' : 'Cours'}
-                          </span>
-                        </td>
-                        <td style={{ fontWeight: 600 }}>{r.title}</td>
-                        <td>{r.fileName}</td>
-                        <td>{r.deadline ? new Date(r.deadline).toLocaleString('fr-FR') : 'Sans date limite'}</td>
-                      </tr>
-                    ))}
+                    {resources.map((r) => {
+                      const fname = r.fileName || r.file_name || '';
+                      const isPdf = fname.toLowerCase().endsWith('.pdf');
+                      return (
+                        <tr key={r.id}>
+                          <td>
+                            <span className={`badge ${r.kind === 'tp' ? 'badge-primary' : r.kind === 'td' ? 'badge-graded' : 'badge-neutral'}`}>
+                              {r.kind === 'tp' ? 'TP' : r.kind === 'td' ? 'TD' : 'Cours'}
+                            </span>
+                          </td>
+                          <td style={{ fontWeight: 600 }}>{r.title}</td>
+                          <td>{fname}</td>
+                          <td>{r.deadline ? new Date(r.deadline).toLocaleString('fr-FR') : 'Sans date limite'}</td>
+                          <td>
+                            <div className="flex-row">
+                              {isPdf && (
+                                <Button variant="secondary" size="sm" icon={FileTextIcon} onClick={() => previewPdf(r)}>
+                                  Lire
+                                </Button>
+                              )}
+                              <Button variant="secondary" size="sm" icon={DownloadIcon} onClick={() => downloadResource(r)}>
+                                Télécharger
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -867,7 +1052,7 @@ export default function Teacher() {
               <Button
                 variant="secondary"
                 icon={FileTextIcon}
-                onClick={() => window.open(`/api/grades/export?subjectId=${subjectId}`, '_blank')}
+                onClick={exportGradesCsv}
               >
                 Exporter CSV
               </Button>
@@ -895,22 +1080,64 @@ export default function Teacher() {
             ))}
           </div>
 
-          {/* Submissions Table with sticky header & accessible risk tooltips */}
+          {/* Submissions Table with search, sticky header & missing students */}
           {submissionsData ? (
-            <SubmissionsTable
-              submissions={submissionsData.submitted}
-              studentRisks={studentRisks}
-              similarityData={similarityData}
-              onDownload={downloadSubmission}
-              onGrade={(sub) => {
-                setGradingSub(sub);
-                setGradeInput({
-                  sessionType: sub.session_type || 'PRINCIPALE',
-                  comment: sub.comment || '',
-                });
-              }}
-              onConvene={(id, name) => setInterventionModal({ studentId: id, studentName: name })}
-            />
+            <div style={{ display: 'grid', gap: '1.25rem' }}>
+              <div className="flex-between" style={{ gap: '0.75rem', flexWrap: 'wrap' }}>
+                <input
+                  type="search"
+                  placeholder="Filtrer les rendus par nom ou email…"
+                  value={submissionSearch}
+                  onChange={(e) => setSubmissionSearch(e.target.value)}
+                  style={{ maxWidth: '320px', width: '100%', fontSize: '0.85rem' }}
+                  aria-label="Filtrer les rendus"
+                />
+                <div className="flex-row" style={{ gap: '0.5rem' }}>
+                  <StatusPill status="PRESENT" text={`${submissionsData.submitted?.length || 0} rendu(s)`} />
+                  <StatusPill
+                    status={(submissionsData.missing?.length || 0) > 0 ? 'LATE' : 'PRESENT'}
+                    text={`${submissionsData.missing?.length || 0} manquant(s)`}
+                  />
+                </div>
+              </div>
+
+              <SubmissionsTable
+                submissions={(submissionsData.submitted || []).filter((s) => {
+                  const q = submissionSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    (s.student_name || '').toLowerCase().includes(q) ||
+                    (s.email || '').toLowerCase().includes(q)
+                  );
+                })}
+                studentRisks={studentRisks}
+                similarityData={similarityData}
+                onDownload={downloadSubmission}
+                onGrade={(sub) => {
+                  setGradingSub(sub);
+                  setGradeInput({
+                    sessionType: sub.session_type || 'PRINCIPALE',
+                    comment: sub.comment || '',
+                  });
+                }}
+                onConvene={(id, name) => setInterventionModal({ studentId: id, studentName: name })}
+              />
+
+              {submissionsData.missing && submissionsData.missing.length > 0 && (
+                <details style={{ borderTop: '1px solid var(--border-color)', paddingTop: '0.75rem' }}>
+                  <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
+                    Étudiants n'ayant pas encore déposé ({submissionsData.missing.length})
+                  </summary>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
+                    {submissionsData.missing.map((m) => (
+                      <span key={m.student_id || m.id} className="badge badge-neutral" style={{ fontSize: '0.8rem' }}>
+                        {m.full_name || m.fullName || m.email || m.student_id}
+                      </span>
+                    ))}
+                  </div>
+                </details>
+              )}
+            </div>
           ) : (
             <EmptyState
               icon={ClipboardCheckIcon}
@@ -1162,6 +1389,114 @@ export default function Teacher() {
             </div>
           )}
         </section>
+      )}
+
+      {/* ========================================================= */}
+      {/* TAB 7: ANNOUNCEMENTS & PUBLIC/PRIVATE FORUM               */}
+      {/* ========================================================= */}
+      {activeTab === 'forum' && (
+        <div style={{ display: 'grid', gap: '1.5rem' }}>
+          <section className="card">
+            <h2 style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem', marginBottom: '1rem' }}>
+              Annonces de Cours (Notification immédiate)
+            </h2>
+            <form onSubmit={postAnnouncement} style={{ display: 'grid', gap: '0.75rem', marginBottom: '1.25rem' }}>
+              <input
+                placeholder="Objet (ex: Changement de salle — Amphi 1 vers Amphi 4)"
+                value={announcementForm.title}
+                onChange={(e) => setAnnouncementForm({ ...announcementForm, title: e.target.value })}
+                required
+              />
+              <textarea
+                rows={2}
+                placeholder="Détails pour tous les étudiants inscrits à cette matière..."
+                value={announcementForm.body}
+                onChange={(e) => setAnnouncementForm({ ...announcementForm, body: e.target.value })}
+                required
+              />
+              <Button type="submit" variant="primary" style={{ justifySelf: 'start' }}>
+                Publier l'annonce & Notifier la classe
+              </Button>
+            </form>
+
+            {announcements.length > 0 && (
+              <div style={{ display: 'grid', gap: '0.5rem' }}>
+                {announcements.map((a) => (
+                  <div key={a.id} style={{ padding: '0.75rem 1rem', background: 'var(--bg-subtle)', borderLeft: '3px solid var(--primary)', borderRadius: 'var(--radius-sm)' }}>
+                    <div className="flex-between">
+                      <strong>{a.title}</strong>
+                      <span className="text-muted" style={{ fontSize: '0.75rem' }}>{new Date(a.created_at).toLocaleString('fr-FR')}</span>
+                    </div>
+                    <p style={{ margin: '0.25rem 0 0', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{a.body}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="card">
+            <h2 style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem', marginBottom: '1rem' }}>
+              Questions Publiques & Messages Privés des Étudiants ({forumQuestions.length})
+            </h2>
+            {forumQuestions.length === 0 ? (
+              <EmptyState
+                icon={FileTextIcon}
+                title="Aucun message"
+                description="Les questions publiques et messages privés des étudiants apparaîtront ici."
+              />
+            ) : (
+              <div style={{ display: 'grid', gap: '0.85rem' }}>
+                {forumQuestions.map((q) => (
+                  <div key={q.id} className="stat-card" style={{ padding: '1rem' }}>
+                    <div className="flex-between">
+                      <div className="flex-row" style={{ gap: '0.5rem' }}>
+                        <strong>{q.title}</strong>
+                        <span className={`badge ${q.visibility === 'private' ? 'badge-pending' : 'badge-neutral'}`} style={{ fontSize: '0.72rem' }}>
+                          {q.visibility === 'private' ? 'Privé' : 'Public'}
+                        </span>
+                      </div>
+                      <span className="text-muted" style={{ fontSize: '0.75rem' }}>
+                        {q.author_name} • {new Date(q.created_at).toLocaleString('fr-FR')}
+                      </span>
+                    </div>
+                    <p style={{ margin: '0.4rem 0', fontSize: '0.88rem', color: 'var(--text-secondary)' }}>{q.content}</p>
+                    {q.answers && q.answers.length > 0 && (
+                      <div style={{ marginTop: '0.5rem', paddingLeft: '0.85rem', borderLeft: '2px solid var(--primary)' }}>
+                        {q.answers.map((ans) => (
+                          <div key={ans.id} style={{ fontSize: '0.83rem', margin: '0.35rem 0' }}>
+                            <strong>{ans.author_name} : </strong>
+                            <span>{ans.content}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div style={{ marginTop: '0.6rem' }}>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setActiveForumQuestion(activeForumQuestion?.id === q.id ? null : q)}
+                      >
+                        {activeForumQuestion?.id === q.id ? 'Fermer' : 'Répondre'}
+                      </Button>
+                    </div>
+                    {activeForumQuestion?.id === q.id && (
+                      <form onSubmit={postForumReply} style={{ marginTop: '0.6rem', display: 'flex', gap: '0.5rem' }}>
+                        <input
+                          placeholder="Votre réponse..."
+                          value={forumReply}
+                          onChange={(e) => setForumReply(e.target.value)}
+                          style={{ flex: 1 }}
+                          required
+                        />
+                        <Button type="submit" variant="primary" size="sm">Envoyer</Button>
+                      </form>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
       )}
 
       {/* ========================================================= */}
@@ -1448,13 +1783,13 @@ export default function Teacher() {
             </div>
 
             <p className="text-muted" style={{ fontSize: '0.82rem', margin: '0 0 0.75rem' }}>
-              Collez vos données au format : <code>studentId,note,commentaire</code>
+              Collez vos données au format : <code>email ou studentId, note, commentaire</code>
             </p>
 
             <form onSubmit={handleImportCsv} style={{ display: 'grid', gap: '0.75rem' }}>
               <textarea
                 rows={8}
-                placeholder={"uuid-etudiant-1, 15.5, Bon travail\nuuid-etudiant-2, 12.0, Attention aux tests"}
+                placeholder={"etudiant.salem@islaib.tn, 15.5, Bon travail\nuuid-etudiant-2, 12.0, Attention aux tests"}
                 value={csvText}
                 onChange={(e) => setCsvText(e.target.value)}
                 style={{ fontFamily: 'monospace', fontSize: '0.8rem', width: '100%' }}
@@ -1472,6 +1807,12 @@ export default function Teacher() {
           </div>
         </div>
       )}
+
+      <PdfPreviewModal
+        preview={pdfPreview}
+        onClose={() => setPdfPreview(null)}
+        onDownload={() => pdfPreview?.resource && downloadResource(pdfPreview.resource)}
+      />
     </>
   );
 }

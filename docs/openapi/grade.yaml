@@ -63,9 +63,150 @@ paths:
       responses:
         '200':
           description: List of grades
+  /bulk:
+    post:
+      summary: Bulk grading for multiple submissions
+      operationId: bulkGrade
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [grades]
+              properties:
+                grades:
+                  type: array
+                  items:
+                    type: object
+                    required: [submissionId, value]
+                    properties:
+                      submissionId: { type: string, format: uuid }
+                      value: { type: number, minimum: 0, maximum: 20 }
+                      comment: { type: string }
+      responses:
+        '200':
+          description: Bulk grades processed
+  /import:
+    post:
+      summary: Import grades from CSV records
+      operationId: importGradesCsv
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subjectId, records]
+      responses:
+        '200':
+          description: CSV records imported
+  /export:
+    get:
+      summary: Export course grades to CSV
+      operationId: exportGradesCsv
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: subjectId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: CSV file download
+  /appeals:
+    post:
+      summary: Submit a grade review appeal (student)
+      operationId: submitGradeAppeal
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [submissionId, reason]
+              properties:
+                submissionId: { type: string, format: uuid }
+                reason: { type: string }
+      responses:
+        '201':
+          description: Appeal submitted
+    get:
+      summary: List grade appeals
+      operationId: listGradeAppeals
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: subjectId
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: List of appeals
+  /appeals/{id}:
+    put:
+      summary: Resolve a grade appeal (teacher or admin)
+      operationId: resolveGradeAppeal
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [ACCEPTED, REJECTED] }
+                reviewerNote: { type: string }
+                newGrade: { type: number, minimum: 0, maximum: 20 }
+      responses:
+        '200':
+          description: Appeal resolved
+  /pv:
+    get:
+      summary: Generate official PV de Délibération for a subject
+      operationId: getPvDeliberation
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: subjectId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Official PV sheet with deliberation decisions
+  /transcripts/{studentId}:
+    get:
+      summary: Generate official academic transcript for student
+      operationId: getStudentTranscript
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: studentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Official academic transcript
 components:
   securitySchemes:
     BearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
+

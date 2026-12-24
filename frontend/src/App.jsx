@@ -5,6 +5,8 @@ import Notifications from './Notifications.jsx';
 import Student from './pages/Student.jsx';
 import Teacher from './pages/Teacher.jsx';
 import Admin from './pages/Admin.jsx';
+import IslaibLogo from './components/IslaibLogo.jsx';
+import { MailIcon, LockIcon, EyeIcon, EyeOffIcon, ArrowRightIcon } from './components/LoginIcons.jsx';
 import {
   SunIcon,
   MoonIcon,
@@ -12,6 +14,8 @@ import {
   ShieldIcon,
   LogOutIcon,
   GraduationCapIcon,
+  CameraIcon,
+  ClockIcon,
 } from './components/Icons.jsx';
 
 function Login() {
@@ -20,6 +24,7 @@ function Login() {
   const [err, setErr] = useState('');
   const [loading, setLoading] = useState(false);
   const nav = useNavigate();
+  const [showPw, setShowPw] = useState(false);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -37,52 +42,104 @@ function Login() {
   };
 
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1.5rem', background: 'var(--bg-canvas)' }}>
-      <div className="card" style={{ width: '100%', maxWidth: '420px', padding: '2.5rem 2rem' }}>
-        <div style={{ textAlign: 'center', marginBottom: '2rem' }}>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', background: 'var(--primary-tint)', color: 'var(--primary)', border: '1px solid var(--primary-border)', padding: '0.35rem 0.75rem', borderRadius: 'var(--radius-sm)', fontSize: '0.78rem', fontWeight: 700, marginBottom: '1rem' }}>
-            <GraduationCapIcon size={16} />
-            ISLAIB Béja — Université de Jendouba
+    <div className="auth-shell">
+      <aside className="auth-visual">
+        <div className="auth-brand">
+          <IslaibLogo size={48} mono />
+          <div>
+            <strong>EduFlow</strong>
+            <span>ISLAIB Béja · Université de Jendouba</span>
           </div>
-          <h1 style={{ fontSize: '1.65rem', fontWeight: 700, margin: '0 0 0.35rem', color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>EduFlow</h1>
-          <p className="text-muted" style={{ margin: 0, fontSize: '0.9rem' }}>Système Pédagogique Universitaire LMD</p>
         </div>
 
-        {err && <div className="alert alert-danger">{err}</div>}
+        <h2 className="auth-headline">Vos cours, vos présences et vos rendus. Au même endroit.</h2>
 
-        <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
+        {/* Phone: two sample tags instead of the card stack */}
+        <div className="auth-chips" aria-hidden="true">
+          <span className="auth-chip auth-chip-live">Séance ouverte</span>
+          <span className="auth-chip auth-chip-tp">TP3 dans 2 j</span>
+        </div>
+
+        {/* Decorative preview of the app (sample data, hidden from screen readers) */}
+        <div className="auth-preview" aria-hidden="true">
+          <div className="ap-card ap-live">
+            <div className="ap-live-row"><span className="ap-dot" />Séance ouverte</div>
+            <div className="ap-title">Applications Réparties &amp; Microservices</div>
+            <div className="ap-btn"><CameraIcon size={16} /> Scanner ma présence</div>
+          </div>
+          <div className="ap-card ap-tp">
+            <div className="ap-label">À rendre</div>
+            <div className="ap-title">TP3 — API REST</div>
+            <span className="ap-chip">dans 2 j 4 h</span>
+          </div>
+          <div className="ap-card ap-avg">
+            <div className="ap-num">17,50</div>
+            <div className="ap-label">Moyenne sur 20</div>
+          </div>
+        </div>
+      </aside>
+
+      <main className="auth-panel">
+        <div className="auth-form">
           <div>
-            <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.4rem', color: 'var(--text-secondary)' }}>Adresse e-mail institutionnelle</label>
-            <input
-              type="email"
-              required
-              autoFocus
-              autoComplete="username"
-              placeholder="ex: nom@eduflow.local"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              style={{ width: '100%' }}
-            />
+            <h1>Content de vous revoir</h1>
+            <p className="text-muted" style={{ margin: '0.5rem 0 0' }}>
+              Connectez-vous pour valider votre présence et suivre vos rendus.
+            </p>
           </div>
 
-          <div>
-            <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.4rem', color: 'var(--text-secondary)' }}>Mot de passe</label>
-            <input
-              type="password"
-              required
-              autoComplete="current-password"
-              placeholder="••••••••"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              style={{ width: '100%' }}
-            />
-          </div>
+          {err && <div className="alert alert-danger" role="alert">{err}</div>}
 
-          <button type="submit" className="btn btn-primary" disabled={loading} style={{ width: '100%', marginTop: '0.5rem', minHeight: '42px' }}>
-            {loading ? 'Connexion en cours…' : 'Se connecter'}
-          </button>
-        </form>
-      </div>
+          <form onSubmit={submit} style={{ display: 'grid', gap: '1.15rem' }}>
+            <div className="field">
+              <label htmlFor="login-email">Adresse e-mail institutionnelle</label>
+              <div className="auth-input">
+                <span className="ic"><MailIcon /></span>
+                <input
+                  id="login-email"
+                  type="email"
+                  required
+                  autoFocus
+                  autoComplete="username"
+                  placeholder="nom@eduflow.local"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="field">
+              <label htmlFor="login-password">Mot de passe</label>
+              <div className="auth-input">
+                <span className="ic"><LockIcon /></span>
+                <input
+                  id="login-password"
+                  type={showPw ? 'text' : 'password'}
+                  required
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="toggle"
+                  onClick={() => setShowPw((v) => !v)}
+                  aria-label={showPw ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                  aria-pressed={showPw}
+                >
+                  {showPw ? <EyeOffIcon /> : <EyeIcon />}
+                </button>
+              </div>
+            </div>
+
+            <button type="submit" className="btn btn-primary auth-submit" disabled={loading}>
+              {loading ? 'Connexion en cours…' : (<>Se connecter <ArrowRightIcon /></>)}
+            </button>
+          </form>
+
+          <p className="auth-help">Un souci pour vous connecter ? Contactez l’administration de l’ISLAIB.</p>
+        </div>
+      </main>
     </div>
   );
 }
@@ -103,19 +160,11 @@ function Home() {
 
   // Theme (Dark / Light)
   const [theme, setTheme] = useState(() => localStorage.getItem('eduflow.theme') || 'light');
-  // Language (FR / EN / AR)
-  const [lang, setLang] = useState(() => localStorage.getItem('eduflow.lang') || 'fr');
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('eduflow.theme', theme);
   }, [theme]);
-
-  useEffect(() => {
-    document.documentElement.setAttribute('dir', lang === 'ar' ? 'rtl' : 'ltr');
-    document.documentElement.setAttribute('lang', lang);
-    localStorage.setItem('eduflow.lang', lang);
-  }, [lang]);
 
   // Password change state
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '' });
@@ -140,26 +189,14 @@ function Home() {
     <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--bg-canvas)' }}>
       <header className="app-header">
         <div className="brand">
-          <span className="crest">ISLAIB</span>
+          <IslaibLogo size={34} />
           <div className="brand-title">
             <span className="brand-name">EduFlow</span>
-            <span className="brand-sub">Université de Jendouba</span>
+            <span className="brand-sub">ISLAIB Béja · Université de Jendouba</span>
           </div>
         </div>
 
         <div className="user-nav">
-          {/* Language Switcher */}
-          <select
-            value={lang}
-            onChange={(e) => setLang(e.target.value)}
-            style={{ padding: '0.3rem 0.5rem', fontSize: '0.8rem', minHeight: '34px' }}
-            aria-label="Langue de l'interface"
-          >
-            <option value="fr">Français</option>
-            <option value="en">English</option>
-            <option value="ar">العربية (RTL)</option>
-          </select>
-
           {/* Theme Toggle Button */}
           <button
             className="btn btn-ghost"

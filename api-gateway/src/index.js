@@ -36,6 +36,10 @@ const ROUTES = [
   ['/api/auth', u('AUTH_URL', 'http://auth-service:3001')],
   ['/api/subjects', u('COURSE_URL', 'http://course-service:3002')],
   ['/api/groups', u('COURSE_URL', 'http://course-service:3002')],
+  ['/api/courses', u('COURSE_URL', 'http://course-service:3002')],
+  ['/api/academic-years', u('COURSE_URL', 'http://course-service:3002')],
+  ['/api/semesters', u('COURSE_URL', 'http://course-service:3002')],
+  ['/api/tracks', u('COURSE_URL', 'http://course-service:3002')],
   ['/api/resources', u('RESOURCE_URL', 'http://resource-service:3003')],
   ['/api/attendance', u('ATTENDANCE_URL', 'http://attendance-service:3004')],
   ['/api/submissions', u('SUBMISSION_URL', 'http://submission-service:3005')],
@@ -43,7 +47,10 @@ const ROUTES = [
   ['/api/notifications', u('NOTIFICATION_URL', 'http://notification-service:3007')],
   ['/api/risk', u('RISK_URL', 'http://risk-service:8000')],
 ];
-const PUBLIC = [['POST', '/api/auth/login']];
+const PUBLIC = [
+  ['POST', '/api/auth/login'],
+  ['GET', '/api/courses/timetable.ics'],
+];
 
 const app = express();
 app.set('trust proxy', 1);
@@ -63,7 +70,7 @@ app.use(tracingMiddleware);
 app.use(helmet());
 app.use(cors({ origin: u('CORS_ORIGIN', 'http://localhost:5173') }));
 app.use(rateLimit({ windowMs: 60_000, limit: Number(u('RATE_LIMIT_MAX', 20000)), standardHeaders: true, legacyHeaders: false }));
-app.use('/api/auth/login', rateLimit({ windowMs: 60_000, limit: 20 })); // brute-force guard
+app.use('/api/auth/login', rateLimit({ windowMs: 60_000, limit: Number(u('RATE_LIMIT_LOGIN', 100)) })); // brute-force guard
 
 app.get(['/health', '/api/health'], (req, res) => res.json({ service: 'api-gateway', status: 'ok' }));
 app.get('/metrics', async (req, res) => {
@@ -284,6 +291,24 @@ app.post('/api/admin/dlq/:id/replay', adminOnly, async (req, res) => {
     res.json({ replayed: true, id: targetId, routingKey });
   } catch (e) {
     res.status(502).json({ error: 'rabbitmq_unavailable', details: e.message });
+  }
+});
+
+app.get('/api/admin/audit-logs', adminOnly, async (req, res) => {
+  const query = new URLSearchParams(req.query).toString();
+  try {
+    const authUrl = u('AUTH_URL', 'http://auth-service:3001');
+    const r = await fetch(`${authUrl}/api/admin/audit-logs?${query}`, {
+      headers: { Authorization: req.headers.authorization, 'x-request-id': req.id },
+      signal: AbortSignal.timeout(4000),
+    });
+    const data = await r.json();
+    for (const [k, v] of r.headers.entries()) {
+      if (k.toLowerCase().startsWith('x-')) res.setHeader(k, v);
+    }
+    res.status(r.status).json(data);
+  } catch (err) {
+    res.status(502).json({ error: 'auth_service_unavailable', details: err.message });
   }
 });
 
