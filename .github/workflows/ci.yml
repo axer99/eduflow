@@ -10,6 +10,20 @@ jobs:
   unit-tests:
     name: Unit Tests & Code Quality
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: eduflow
+          POSTGRES_PASSWORD: eduflow_dev_pwd
+          POSTGRES_DB: risk_db
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U eduflow -d risk_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -33,6 +47,11 @@ jobs:
           python-version: '3.12'
           cache: 'pip'
           cache-dependency-path: 'risk-service/requirements.txt'
+
+      - name: Create risk-service tables
+        env:
+          PGPASSWORD: eduflow_dev_pwd
+        run: psql -v ON_ERROR_STOP=1 -h localhost -p 5433 -U eduflow -d risk_db -f risk-service/app/sql/init.sql
 
       - name: Test risk-service (rules & ML)
         run: |
